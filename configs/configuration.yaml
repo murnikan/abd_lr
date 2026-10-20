@@ -1,0 +1,53 @@
+project:
+  name: industrial-vision
+  version: 0.1.0
+  environment: development
+
+video:
+  source: "0"
+  reconnect_interval: 5
+  read_timeout: 10
+  target_fps: 25
+
+inference:
+  model: "yolo26n.pt"
+  device: "auto"
+  confidence_threshold: 0.5
+  iou_threshold: 0.45
+  image_size: 640
+
+tracking:
+  enabled: true
+  tracker: "bytetrack.yaml"
+
+zones:
+  enabled: true
+  configuration_file: "configs/zones.yaml"
+
+ppe:
+  enabled: false
+  helmet_class: "helmet"
+  vest_class: "safety_vest"
+
+fire_smoke:
+  enabled: false
+  temporal_confirmation_seconds: 3
+
+spill:
+  enabled: false
+
+api:
+  host: "127.0.0.1"
+  port: 8000
+
+logging:
+  level: "INFO"
+  directory: "logs"
+
+monitoring:
+  enabled: true
+  interval_seconds: 5
+
+reliability:
+  reconnect_attempts: 10
+  restart_delay_seconds: 3

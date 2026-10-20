@@ -1,0 +1,29 @@
+# виртуальное окружение
+.venv/
+venv/
+
+# кэш Python
+__pycache__/
+*.py[cod]
+
+# настройки IDE
+.idea/
+.vscode/
+
+# файлы логов
+logs/
+*.log
+
+# веса моделей
+models/*.pt
+models/*.pth
+models/*.onnx
+
+# содержимое датасетов и рабочих данных
+datasets/*
+data/*
+
+# временные файлы
+*.tmp
+.DS_Store
+Thumbs.db
