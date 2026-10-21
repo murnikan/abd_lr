@@ -4,7 +4,8 @@ project:
   environment: development
 
 video:
-  source: "0"
+  camera_id: "cam_01"
+  source: "data/videos/person-bicycle-car-detection.mp4"
   reconnect_interval: 5
   read_timeout: 10
   target_fps: 25
@@ -39,11 +40,11 @@ spill:
 api:
   host: "127.0.0.1"
   port: 8000
-
 logging:
   level: "INFO"
   directory: "logs"
-
+  max_bytes: 5000000
+  backup_count: 5
 monitoring:
   enabled: true
   interval_seconds: 5
