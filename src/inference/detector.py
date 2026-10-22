@@ -1,0 +1,104 @@
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+
+import numpy as np
+import torch
+from ultralytics import YOLO
+
+from src.config import PROJECT_ROOT
+from src.inference.types import Detection
+
+logger = logging.getLogger("vision.inference")
+
+
+class DetectorError(RuntimeError):
+    """Ошибка загрузки или работы модели детекции."""
+
+
+def resolve_model_path(model_path: str | Path) -> Path:
+    """Относительный путь из конфига считаем от корня проекта."""
+    path = Path(model_path)
+    return path if path.is_absolute() else PROJECT_ROOT / path
+
+
+def resolve_device(device: str) -> str:
+    """'auto' -> видеокарта, если доступна, иначе процессор."""
+    device = str(device).lower()
+    if device != "auto":
+        return device
+    return "cuda:0" if torch.cuda.is_available() else "cpu"
+
+
+class Detector:
+    """Обёртка над YOLO: принимает кадр, возвращает список Detection."""
+
+    def __init__(
+        self,
+        model_path: str | Path,
+        confidence: float = 0.5,
+        iou: float = 0.45,
+        image_size: int = 640,
+        device: str = "auto",
+        classes: list[int] | None = None,
+    ):
+        self.model_path = resolve_model_path(model_path)
+        self.confidence = confidence
+        self.iou = iou
+        self.image_size = image_size
+        self.classes = list(classes) if classes else None
+        self.device = resolve_device(device)
+
+        if not self.model_path.is_file():
+            logger.error("Файл весов не найден: %s", self.model_path)
+            raise DetectorError(
+                f"Файл весов не найден: {self.model_path}. "
+                f"Скачайте модель командой: python -m scripts.download_model "
+                f"или исправьте inference.model в configs/configuration.yaml"
+            )
+
+        try:
+            self.model = YOLO(str(self.model_path))
+        except Exception as exc:
+            logger.error("Не удалось загрузить модель %s: %s", self.model_path, exc)
+            raise DetectorError(
+                f"Файл весов повреждён или имеет неверный формат: {self.model_path} ({exc})"
+            ) from exc
+
+        self.names: dict[int, str] = self.model.names
+        logger.info(
+            "Модель загружена: %s, устройство: %s, conf=%.2f, классы: %s",
+            self.model_path.name, self.device, self.confidence,
+            [self.names[c] for c in self.classes] if self.classes else "все",
+        )
+
+    def predict(self, frame: np.ndarray) -> list[Detection]:
+        """Детекция на одном кадре (BGR, как отдаёт OpenCV)."""
+        try:
+            result = self.model.predict(
+                frame,
+                conf=self.confidence,
+                iou=self.iou,
+                imgsz=self.image_size,
+                classes=self.classes,
+                device=self.device,
+                verbose=False,
+            )[0]
+        except Exception as exc:
+            logger.error("Ошибка инференса: %s", exc)
+            raise DetectorError(f"Ошибка инференса: {exc}") from exc
+
+        detections: list[Detection] = []
+        for box in result.boxes:
+            class_id = int(box.cls.item())
+            x1, y1, x2, y2 = map(int, box.xyxy[0].tolist())
+            detections.append(
+                Detection(
+                    class_id=class_id,
+                    class_name=str(self.names[class_id]),
+                    confidence=float(box.conf.item()),
+                    x1=x1, y1=y1, x2=x2, y2=y2,
+                )
+            )
+        return detections
