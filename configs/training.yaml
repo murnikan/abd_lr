@@ -1,0 +1,33 @@
+# Этап 4: подготовка набора данных и обучение PPE-детектора
+
+# scripts/prepare_ppe_dataset.py
+prepare:
+  raw_dir: "datasets/raw/sh17"        # распакованный архив SH17 с Kaggle
+  output_dir: "datasets/ppe"          # сюда пишется готовый набор
+  max_image_side: 640                 # фото уменьшаются до этой длинной стороны
+  seed: 42                            # для воспроизводимого разбиения
+  duplicate_max_distance: 5           # хеши ближе 5 бит из 64 = почти одинаковые фото
+  split:                              # доли по числу изображений
+    train: 0.70
+    val: 0.15
+    test: 0.15
+  # исходный id класса SH17 -> имя класса в нашем наборе
+  # (новые id идут по порядку: person=0, helmet=1, vest=2, head=3)
+  class_map:
+    0: person
+    10: helmet
+    16: vest
+    12: head
+
+# scripts/train.py и scripts/evaluate.py
+train:
+  experiment: "E01"                   # имя эксперимента (журнал docs/experiments.md)
+  base_model: "models/yolo26n.pt"     # предобученная модель (COCO)
+  data: "configs/dataset.yaml"        # создаётся скриптом подготовки
+  epochs: 50
+  image_size: 640
+  batch: 16
+  workers: 4
+  patience: 15                        # ранняя остановка, если val не улучшается 15 эпох
+  device: "auto"
+  project: "runs/ppe"                 # графики и веса каждого эксперимента
