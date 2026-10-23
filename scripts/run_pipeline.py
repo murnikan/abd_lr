@@ -1,4 +1,4 @@
-"""Основной конвейер (этап 5): видео -> детектор -> tracking -> зоны -> события.
+"""Основной конвейер: видео -> детектор -> tracking -> зоны + СИЗ + дым/огонь -> события.
 
 Запуск из корня проекта:  python -m scripts.run_pipeline
 Выход: Esc или q (в английской раскладке), либо закрыть окно.
@@ -11,11 +11,22 @@ from collections import Counter
 
 import cv2
 
+from src.analytics.fire_smoke import FireSmokeMonitor
+from src.analytics.ppe import PPEMonitor
 from src.analytics.zone_monitor import ZoneMonitor
 from src.capture.video_capture import VideoSource
 from src.config import load_config
 from src.inference.detector import Detector, DetectorError
-from src.inference.drawing import draw_banner, draw_detections, draw_info, draw_points, draw_zones
+from src.inference.drawing import (
+    draw_banner,
+    draw_detections,
+    draw_fire_smoke,
+    draw_info,
+    draw_points,
+    draw_ppe_items,
+    draw_ppe_status,
+    draw_zones,
+)
 from src.logging.setup import setup_logging
 from src.monitoring.fps_meter import FPSMeter
 from src.zones.geometry import bottom_center, to_pixels
@@ -35,6 +46,8 @@ def main() -> None:
     track_cfg = config["tracking"]
     zones_cfg = config["zones"]
     events_cfg = config["events"]
+    ppe_cfg = config["ppe"]
+    fs_cfg = config["fire_smoke"]
 
     try:
         detector = Detector(
@@ -49,6 +62,60 @@ def main() -> None:
         logger.critical("Детектор не запущен: %s", exc)
         return
 
+    # Вторая модель - каски и жилеты (этап 4); работает по всему кадру
+    ppe_detector = None
+    ppe_monitor = None
+    if ppe_cfg["enabled"]:
+        try:
+            ppe_detector = Detector(
+                model_path=ppe_cfg["model"],
+                confidence=float(ppe_cfg["confidence_threshold"]),
+                iou=float(inf_cfg["iou_threshold"]),
+                image_size=int(inf_cfg["image_size"]),
+                device=str(inf_cfg["device"]),
+            )
+        except DetectorError as exc:
+            logger.critical("PPE-модель не запущена: %s", exc)
+            return
+        ppe_monitor = PPEMonitor(
+            n=int(ppe_cfg["confirmation_n"]),
+            m=int(ppe_cfg["confirmation_m"]),
+            cooldown_sec=float(events_cfg["cooldown_sec"]),
+            min_person_height=int(ppe_cfg["min_person_height"]),
+            helmet_region=float(ppe_cfg["helmet_region"]),
+            helmet_class=ppe_cfg["helmet_class"],
+            vest_class=ppe_cfg["vest_class"],
+            min_person_confidence=float(ppe_cfg.get("min_person_confidence", 0.0)),
+            edge_margin=int(ppe_cfg.get("edge_margin", 0)),
+        )
+
+    # Третья модель - дым и огонь (готовая модель, этап 7)
+    fs_detector = None
+    fs_monitor = None
+    fire_cls, smoke_cls = fs_cfg["fire_class"].lower(), fs_cfg["smoke_class"].lower()
+    if fs_cfg["enabled"]:
+        try:
+            fs_detector = Detector(
+                model_path=fs_cfg["model"],
+                confidence=min(float(fs_cfg["fire_confidence"]), float(fs_cfg["smoke_confidence"])),
+                iou=float(inf_cfg["iou_threshold"]),
+                image_size=int(inf_cfg["image_size"]),
+                device=str(inf_cfg["device"]),
+            )
+            fs_detector.require_classes([fire_cls, smoke_cls])
+        except DetectorError as exc:
+            logger.critical("Модель дыма/огня не запущена: %s", exc)
+            return
+        fs_monitor = FireSmokeMonitor(
+            classes={fire_cls: "fire_detected", smoke_cls: "smoke_detected"},
+            n=int(fs_cfg["confirmation_n"]),
+            m=int(fs_cfg["confirmation_m"]),
+            cooldown_sec=float(events_cfg["cooldown_sec"]),
+            min_confidence={fire_cls: float(fs_cfg["fire_confidence"]),
+                            smoke_cls: float(fs_cfg["smoke_confidence"])},
+            min_area=float(fs_cfg["min_area"]),
+        )
+
     zones = load_zones(zones_cfg["configuration_file"]) if zones_cfg["enabled"] else []
     monitor = ZoneMonitor(
         zones,
@@ -56,8 +123,9 @@ def main() -> None:
         m=int(events_cfg["confirmation_m"]),
         cooldown_sec=float(events_cfg["cooldown_sec"]),
     )
-    logger.info("Зон загружено: %d (%s), tracking: %s", len(zones),
-                ", ".join(z.name for z in zones) or "нет", track_cfg["enabled"])
+    logger.info("Зон загружено: %d (%s), tracking: %s, контроль СИЗ: %s, дым/огонь: %s", len(zones),
+                ", ".join(z.name for z in zones) or "нет", track_cfg["enabled"], ppe_cfg["enabled"],
+                fs_cfg["enabled"])
 
     source = VideoSource(
         source=video_cfg["source"],
@@ -86,16 +154,36 @@ def main() -> None:
                 detections = detector.predict(frame)
 
             now = time.monotonic()
-            for event in monitor.update(detections, w, h, now):
+            new_events = monitor.update(detections, w, h, now)
+
+            ppe_items, ppe_statuses = [], {}
+            if ppe_detector is not None:
+                ppe_items = ppe_detector.predict(frame)
+                ppe_events, ppe_statuses = ppe_monitor.update(detections, ppe_items, w, h, now)
+                new_events += ppe_events
+
+            fs_items = []
+            if fs_detector is not None:
+                fs_items = fs_detector.predict(frame)
+                new_events += fs_monitor.update(fs_items, w, h, now, video_time=source.position_sec)
+
+            for event in new_events:
                 event_count += 1
                 track = f" #{event.track_id}" if event.track_id is not None else ""
-                banner_text = f"{event.event_type}: {event.class_name}{track} in {event.zone}"
+                zone = getattr(event, "zone", None)
+                banner_text = f"{event.event_type}: {event.class_name}{track}" + (f" in {zone}" if zone else "")
                 banner_until = now + BANNER_SECONDS
 
             # Отрисовка
             draw_zones(frame, {z.name: to_pixels(z.polygon, w, h) for z in zones}, monitor.occupied)
             draw_detections(frame, detections)
             draw_points(frame, [bottom_center(d) for d in detections])
+            draw_ppe_items(frame, ppe_items)
+            draw_fire_smoke(frame, fs_items, fire_cls, smoke_cls)
+            for index, status in ppe_statuses.items():
+                if status.checked:
+                    draw_ppe_status(frame, detections[index], status.helmet, status.vest,
+                                    status.helmet_violation or status.vest_violation)
             fps = fps_meter.tick()
             counts = Counter(d.class_name for d in detections)
             draw_info(frame, [

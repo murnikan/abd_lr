@@ -45,3 +45,11 @@ def test_real_model_returns_list():
     result = detector.predict(np.zeros((480, 640, 3), dtype=np.uint8))
     assert isinstance(result, list)
     assert all(isinstance(d, Detection) for d in result)
+
+
+def test_unknown_class_id_raises():
+    model_path = resolve_model_path(load_config()["inference"]["model"])
+    if not model_path.is_file():
+        pytest.skip("веса не скачаны")
+    with pytest.raises(DetectorError):
+        Detector(model_path, device="cpu", classes=[0, 999])

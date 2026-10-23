@@ -5,7 +5,7 @@ project:
 
 video:
   camera_id: "cam_01"
-  source: "data/videos/person-bicycle-car-detection.mp4"
+  source: "data/videos/people-detection.mp4"
   reconnect_interval: 5
   read_timeout: 10
   target_fps: 25
@@ -28,13 +28,34 @@ zones:
   configuration_file: "configs/zones.yaml"
 
 ppe:
-  enabled: false
+  enabled: true
+  model: "models/ppe_E01.pt"
+  confidence_threshold: 0.25
   helmet_class: "helmet"
-  vest_class: "safety_vest"
+  vest_class: "vest"
+  min_person_height: 120
+  helmet_region: 0.35
+  confirmation_n: 6
+  confirmation_m: 10
+  min_person_confidence: 0.5   # СИЗ проверяем только у уверенно найденных людей
+  edge_margin: 5               # человек ближе 5 px к краю кадра виден не целиком - не проверяем
 
 fire_smoke:
-  enabled: false
-  temporal_confirmation_seconds: 3
+  enabled: true
+  model: "models/fire_smoke.pt"
+  fire_class: "fire"
+  smoke_class: "smoke"
+  fire_confidence: 0.5
+  smoke_confidence: 0.4
+  min_area: 0.001                   # рамки меньше 0.1 % кадра не учитываются (мелкие блики)
+  confirmation_n: 15                # признак в 15 из последних 25 кадров (~1 с при 25 FPS)
+  confirmation_m: 25
+  test_videos:                      # для scripts.test_fire_smoke (T-10...T-13)
+    - {path: "data/videos/fire_smoke/fire_smoke.mp4", expected: "smoke", visible_from: 0}
+    - {path: "data/videos/fire_smoke/fire_smoke.mp4", expected: "fire", visible_from: 41}
+    - {path: "data/videos/fire_smoke/fog.mp4", expected: "none"}
+    - {path: "data/videos/fire_smoke/headlights_fog.mp4", expected: "none"}
+    - {path: "data/videos/fire_smoke/welding.mp4", expected: "none"}
 
 spill:
   enabled: false
@@ -42,11 +63,13 @@ spill:
 api:
   host: "127.0.0.1"
   port: 8000
+
 logging:
   level: "INFO"
   directory: "logs"
   max_bytes: 5000000
   backup_count: 5
+
 monitoring:
   enabled: true
   interval_seconds: 5
@@ -54,7 +77,8 @@ monitoring:
 reliability:
   reconnect_attempts: 10
   restart_delay_seconds: 3
+
 events:
-    confirmation_n: 3
-    confirmation_m: 5
-    cooldown_sec: 10
+  confirmation_n: 3
+  confirmation_m: 5
+  cooldown_sec: 10

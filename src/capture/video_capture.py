@@ -153,6 +153,14 @@ class VideoSource:
         self.frames_since_open += 1
         return frame
 
+    @property
+    def position_sec(self) -> float | None:
+        """Время текущего кадра от начала видеофайла, в секундах.
+        Для камеры и сетевого потока - None. Нужно для замера задержки события."""
+        if not self.is_file or self.cap is None:
+            return None
+        return self.cap.get(cv2.CAP_PROP_POS_MSEC) / 1000.0
+
     def close(self) -> None:
         self._release()
         self.is_connected = False

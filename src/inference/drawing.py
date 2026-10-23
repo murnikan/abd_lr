@@ -74,3 +74,41 @@ def draw_banner(frame: np.ndarray, text: str) -> np.ndarray:
     cv2.rectangle(frame, (0, h - 35), (w, h), (0, 0, 180), -1)
     cv2.putText(frame, text, (10, h - 10), FONT, 0.6, (255, 255, 255), 2, cv2.LINE_AA)
     return frame
+
+
+def draw_ppe_status(frame: np.ndarray, person: Detection, helmet_ok: bool, vest_ok: bool,
+                    violation: bool) -> np.ndarray:
+    """Подпись внутри рамки человека, сверху: что найдено из СИЗ.
+    Красная - нарушение подтверждено."""
+    text = f"helmet {'OK' if helmet_ok else 'NO'} | vest {'OK' if vest_ok else 'NO'}"
+    color = (0, 0, 255) if violation else (0, 200, 0)
+    position = (person.x1 + 4, max(person.y1 + 20, 20))
+    cv2.putText(frame, text, position, FONT, 0.6, (0, 0, 0), 4, cv2.LINE_AA)
+    cv2.putText(frame, text, position, FONT, 0.6, color, 2, cv2.LINE_AA)
+    return frame
+
+
+def draw_ppe_items(frame: np.ndarray, items: list[Detection]) -> np.ndarray:
+    """Тонкие рамки касок и жилетов от PPE-модели."""
+    for det in items:
+        if det.class_name in ("helmet", "vest"):
+            color = (0, 255, 255) if det.class_name == "helmet" else (0, 165, 255)
+            cv2.rectangle(frame, (det.x1, det.y1), (det.x2, det.y2), color, 1)
+    return frame
+
+
+def draw_fire_smoke(frame: np.ndarray, detections: list[Detection],
+                    fire_class: str, smoke_class: str) -> np.ndarray:
+    """Огонь - красные рамки, дым - серые."""
+    for det in detections:
+        name = det.class_name.lower()
+        if name == fire_class:
+            color = (0, 0, 255)
+        elif name == smoke_class:
+            color = (180, 180, 180)
+        else:
+            continue
+        cv2.rectangle(frame, (det.x1, det.y1), (det.x2, det.y2), color, 2)
+        cv2.putText(frame, f"{name} {det.confidence:.2f}", (det.x1 + 2, max(det.y1 - 5, 15)),
+                    FONT, 0.6, color, 2, cv2.LINE_AA)
+    return frame

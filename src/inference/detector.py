@@ -67,11 +67,29 @@ class Detector:
             ) from exc
 
         self.names: dict[int, str] = self.model.names
+        unknown = [c for c in (self.classes or []) if c not in self.names]
+        if unknown:
+            logger.error("Классов %s нет в модели %s", unknown, self.model_path.name)
+            raise DetectorError(
+                f"В модели {self.model_path.name} нет классов с номерами {unknown}. "
+                f"Доступные: {self.names}. Исправьте inference.classes в configs/configuration.yaml"
+            )
         logger.info(
             "Модель загружена: %s, устройство: %s, conf=%.2f, классы: %s",
             self.model_path.name, self.device, self.confidence,
             [self.names[c] for c in self.classes] if self.classes else "все",
         )
+
+    def require_classes(self, class_names: list[str]) -> None:
+        """Проверяет, что в модели есть классы с такими именами (без учёта регистра)."""
+        available = {str(n).lower() for n in self.names.values()}
+        missing = [c for c in class_names if c.lower() not in available]
+        if missing:
+            logger.error("В модели %s нет классов %s", self.model_path.name, missing)
+            raise DetectorError(
+                f"В модели {self.model_path.name} нет классов {missing}. "
+                f"Доступные: {sorted(available)}. Исправьте имена классов в configs/configuration.yaml"
+            )
 
     def predict(self, frame: np.ndarray) -> list[Detection]:
         """Детекция на одном кадре (BGR, как отдаёт OpenCV), без tracking."""
