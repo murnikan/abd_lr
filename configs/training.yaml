@@ -31,3 +31,12 @@ train:
   patience: 15                        # ранняя остановка, если val не улучшается 15 эпох
   device: "auto"
   project: "runs/ppe"                 # графики и веса каждого эксперимента
+
+# scripts/evaluate_thresholds.py (этап 5): подбор порога confidence
+thresholds:
+  model: "models/yolo26n.pt"          # детектор конвейера (COCO)
+  data: "configs/dataset.yaml"        # размеченные изображения из этапа 4
+  split: "test"
+  class_name: "person"                # имя класса одинаковое в COCO и в нашем наборе
+  values: [0.30, 0.50, 0.70]
+  iou: 0.5                            # рамка считается найденной при IoU >= 0.5

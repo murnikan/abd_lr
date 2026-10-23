@@ -74,31 +74,48 @@ class Detector:
         )
 
     def predict(self, frame: np.ndarray) -> list[Detection]:
-        """Детекция на одном кадре (BGR, как отдаёт OpenCV)."""
+        """Детекция на одном кадре (BGR, как отдаёт OpenCV), без tracking."""
         try:
-            result = self.model.predict(
-                frame,
-                conf=self.confidence,
-                iou=self.iou,
-                imgsz=self.image_size,
-                classes=self.classes,
-                device=self.device,
-                verbose=False,
-            )[0]
+            result = self.model.predict(frame, **self._common_args())[0]
         except Exception as exc:
             logger.error("Ошибка инференса: %s", exc)
             raise DetectorError(f"Ошибка инференса: {exc}") from exc
+        return self._to_detections(result)
 
+    def track(self, frame: np.ndarray, tracker: str = "bytetrack.yaml") -> list[Detection]:
+        """Детекция + tracking: у каждого объекта появляется track_id,
+        который сохраняется между кадрами (persist=True)."""
+        try:
+            result = self.model.track(frame, persist=True, tracker=tracker, **self._common_args())[0]
+        except Exception as exc:
+            logger.error("Ошибка tracking: %s", exc)
+            raise DetectorError(f"Ошибка tracking: {exc}") from exc
+        return self._to_detections(result)
+
+    def _common_args(self) -> dict:
+        return {
+            "conf": self.confidence,
+            "iou": self.iou,
+            "imgsz": self.image_size,
+            "classes": self.classes,
+            "device": self.device,
+            "verbose": False,
+        }
+
+    def _to_detections(self, result) -> list[Detection]:
+        """Перевод результата ultralytics в наш нейтральный формат Detection."""
         detections: list[Detection] = []
         for box in result.boxes:
             class_id = int(box.cls.item())
             x1, y1, x2, y2 = map(int, box.xyxy[0].tolist())
+            track_id = None if box.id is None else int(box.id.item())
             detections.append(
                 Detection(
                     class_id=class_id,
                     class_name=str(self.names[class_id]),
                     confidence=float(box.conf.item()),
                     x1=x1, y1=y1, x2=x2, y2=y2,
+                    track_id=track_id,
                 )
             )
         return detections

@@ -13,7 +13,7 @@ video:
 inference:
   model: "models/yolo26n.pt"
   device: "auto"
-  confidence_threshold: 0.5
+  confidence_threshold: 0.3
   iou_threshold: 0.45
   image_size: 640
   #0 человек 1 велосипед, 2 машина, 3 мотоцикл, 5 автобус, 7 грузовик
@@ -54,3 +54,7 @@ monitoring:
 reliability:
   reconnect_attempts: 10
   restart_delay_seconds: 3
+events:
+    confirmation_n: 3
+    confirmation_m: 5
+    cooldown_sec: 10

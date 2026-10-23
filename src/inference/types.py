@@ -14,6 +14,7 @@ class Detection:
     y1: int
     x2: int
     y2: int
+    track_id: int | None = None  # номер объекта от трекера (None, если tracking выключен)
 
     def to_dict(self) -> dict:
         return asdict(self)
