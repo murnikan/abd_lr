@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import cv2
@@ -47,8 +48,11 @@ class VideoSource:
         reconnect_interval: float = 5.0,
         reconnect_attempts: int = 10,
         read_timeout: float = 10.0,
+        on_event: Callable[[str], None] | None = None,
     ):
         self.source = parse_source(source)
+        # Вызывается с "camera_stream_lost" / "camera_stream_restored" (для Event Engine)
+        self.on_event = on_event
         self.camera_id = camera_id
         self.reconnect_interval = reconnect_interval
         self.reconnect_attempts = reconnect_attempts
@@ -80,6 +84,10 @@ class VideoSource:
             )
         return cv2.VideoCapture(self.source)
 
+    def _notify(self, event_type: str) -> None:
+        if self.on_event is not None:
+            self.on_event(event_type)
+
     def _release(self) -> None:
         if self.cap is not None:
             self.cap.release()
@@ -105,6 +113,7 @@ class VideoSource:
             self.is_connected = True
             logger.info("[%s] источник открыт: %s", self.camera_id, self.source)
         else:
+            self._notify("camera_stream_lost")
             self._reconnect()
 
     def _reconnect(self) -> None:
@@ -119,6 +128,7 @@ class VideoSource:
             if self._try_open():
                 self.is_connected = True
                 logger.info("[%s] camera_stream_restored: поток восстановлен", self.camera_id)
+                self._notify("camera_stream_restored")
                 return
         raise RuntimeError(
             f"[{self.camera_id}] источник недоступен после "
@@ -146,6 +156,7 @@ class VideoSource:
 
         # Иначе поток потерян
         logger.error("[%s] camera_stream_lost: не удалось получить кадр", self.camera_id)
+        self._notify("camera_stream_lost")
         self._reconnect()
         ok, frame = self.cap.read()
         if not ok or frame is None:

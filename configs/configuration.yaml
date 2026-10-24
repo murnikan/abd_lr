@@ -13,7 +13,7 @@ video:
 inference:
   model: "models/yolo26n.pt"
   device: "auto"
-  confidence_threshold: 0.3
+  confidence_threshold: 0.4
   iou_threshold: 0.45
   image_size: 640
   #0 человек 1 велосипед, 2 машина, 3 мотоцикл, 5 автобус, 7 грузовик
@@ -35,8 +35,8 @@ ppe:
   vest_class: "vest"
   min_person_height: 120
   helmet_region: 0.35
-  confirmation_n: 6
-  confirmation_m: 10
+  confirmation_n: 12
+  confirmation_m: 15
   min_person_confidence: 0.5   # СИЗ проверяем только у уверенно найденных людей
   edge_margin: 5               # человек ближе 5 px к краю кадра виден не целиком - не проверяем
 
@@ -59,6 +59,18 @@ fire_smoke:
 
 spill:
   enabled: false
+  background_frames: 25
+  diff_threshold: 30
+  persist_seconds: 2
+  min_area: 0.005
+  test_videos:
+    - {path: "data/videos/spill/spill.mp4", expected: "spill"}
+    - {path: "data/videos/spill/wet_floor.mp4", expected: "none"}
+
+storage:
+  root: "events"
+  retention_days: 30
+  save_snapshot: true
 
 api:
   host: "127.0.0.1"
@@ -82,3 +94,4 @@ events:
   confirmation_n: 3
   confirmation_m: 5
   cooldown_sec: 10
+  person_detected: true
