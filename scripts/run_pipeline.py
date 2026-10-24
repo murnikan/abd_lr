@@ -1,6 +1,6 @@
 """Основной конвейер:
-видео -> детектор + tracking -> аналитика (зоны, СИЗ, дым/огонь, присутствие)
--> Event Engine (event.json + snapshot) -> журналы.
+видео -> модели + tracking -> аналитика (зоны, СИЗ, дым/огонь, присутствие)
+-> Event Engine (event.json + snapshot) -> журналы, статус для API.
 
 Запуск из корня проекта:  python -m scripts.run_pipeline
 Выход: Esc или q (в английской раскладке), либо закрыть окно.
@@ -13,15 +13,12 @@ from collections import Counter
 
 import cv2
 
-from src.analytics.fire_smoke import FireSmokeMonitor
-from src.analytics.ppe import PPEMonitor
-from src.analytics.presence import PresenceMonitor
-from src.analytics.zone_monitor import ZoneMonitor
+from src.api.runtime import OverridesWatcher, write_status
 from src.capture.video_capture import VideoSource
 from src.config import load_config
 from src.events.event_engine import EventEngine
 from src.events.storage import EventStorage
-from src.inference.detector import Detector, DetectorError
+from src.inference.detector import DetectorError
 from src.inference.drawing import (
     draw_banner,
     draw_detections,
@@ -35,116 +32,115 @@ from src.inference.drawing import (
 from src.logging.setup import setup_logging
 from src.monitoring.fps_meter import FPSMeter
 from src.monitoring.system_monitor import SystemMonitor
+from src.pipeline import Components, analyze, build, detect, make_zone_monitor
 from src.zones.geometry import bottom_center, to_pixels
-from src.zones.zones import load_zones
+from src.zones.zones import Zone
 
 WINDOW_NAME = "Industrial Vision - pipeline"
-BANNER_SECONDS = 3.0   # сколько секунд показывать плашку с последним событием
+BANNER_SECONDS = 3.0    # сколько секунд показывать плашку с последним событием
+STATUS_EVERY_SEC = 1.0  # как часто обновлять runtime/status.json для API
 
 
-def make_detector(model: str, confidence: float, inf_cfg: dict, classes=None) -> Detector:
-    return Detector(model_path=model, confidence=confidence,
-                    iou=float(inf_cfg["iou_threshold"]), image_size=int(inf_cfg["image_size"]),
-                    device=str(inf_cfg["device"]), classes=classes)
+def apply_overrides(c: Components, data: dict, events_cfg: dict) -> None:
+    """Пороги и зоны, присланные через API (POST /config/thresholds, /config/zones)."""
+    thresholds = data.get("thresholds", {})
+    if "inference_confidence" in thresholds:
+        c.detector.confidence = float(thresholds["inference_confidence"])
+    if c.ppe_detector and "ppe_confidence" in thresholds:
+        c.ppe_detector.confidence = float(thresholds["ppe_confidence"])
+    if c.fs_monitor:
+        for name, key in ((c.fire_cls, "fire_confidence"), (c.smoke_cls, "smoke_confidence")):
+            if key in thresholds:
+                c.fs_monitor.min_confidence[name] = float(thresholds[key])
+        c.fs_detector.confidence = min(c.fs_monitor.min_confidence.values())
+    if "zones" in data:
+        c.zones = [Zone(name=name, polygon=z["polygon"], classes=z["classes"])
+                   for name, z in data["zones"].items()]
+        c.zone_monitor = make_zone_monitor(c.zones, events_cfg)
+
+
+def status_dict(state: str, c: Components, source: VideoSource, config: dict, fps: float,
+                engine: EventEngine, started: float, resources: dict) -> dict:
+    """Содержимое runtime/status.json - его читает API (/status, /cameras)."""
+    return {
+        "pipeline": state,
+        "camera_id": source.camera_id,
+        "camera": ("connected" if source.is_connected
+                   else "disconnected" if state == "stopped" else "reconnecting"),
+        "source": str(source.source),
+        "fps": round(fps, 1),
+        "device": c.detector.device,
+        "models": {"detector": config["inference"]["model"],
+                   "ppe": config["ppe"]["model"] if c.ppe_detector else None,
+                   "fire_smoke": config["fire_smoke"]["model"] if c.fs_detector else None},
+        "thresholds": {"inference_confidence": c.detector.confidence,
+                       "ppe_confidence": c.ppe_detector.confidence if c.ppe_detector else None,
+                       **({f"{k}_confidence": v for k, v in c.fs_monitor.min_confidence.items()}
+                          if c.fs_monitor else {})},
+        "zones": [z.name for z in c.zones],
+        "events_session": engine.count,
+        "uptime_sec": round(time.time() - started),
+        "resources": resources,
+        "updated_at": time.time(),
+    }
 
 
 def main() -> None:
     config = load_config()
     setup_logging(config)
     logger = logging.getLogger("vision.app")
-    video_cfg, inf_cfg, track_cfg = config["video"], config["inference"], config["tracking"]
-    zones_cfg, events_cfg = config["zones"], config["events"]
-    ppe_cfg, fs_cfg, storage_cfg = config["ppe"], config["fire_smoke"], config["storage"]
-    camera_id = video_cfg.get("camera_id", "cam_01")
-    n, m, cooldown = int(events_cfg["confirmation_n"]), int(events_cfg["confirmation_m"]), float(events_cfg["cooldown_sec"])
+    video_cfg, track_cfg, storage_cfg = config["video"], config["tracking"], config["storage"]
 
-    # --- Модели ---------------------------------------------------------------
-    fire_cls, smoke_cls = fs_cfg["fire_class"].lower(), fs_cfg["smoke_class"].lower()
     try:
-        detector = make_detector(inf_cfg["model"], float(inf_cfg["confidence_threshold"]),
-                                 inf_cfg, inf_cfg.get("classes"))
-        ppe_detector = make_detector(ppe_cfg["model"], float(ppe_cfg["confidence_threshold"]),
-                                     inf_cfg) if ppe_cfg["enabled"] else None
-        fs_detector = None
-        if fs_cfg["enabled"]:
-            fs_detector = make_detector(fs_cfg["model"], min(float(fs_cfg["fire_confidence"]),
-                                                             float(fs_cfg["smoke_confidence"])), inf_cfg)
-            fs_detector.require_classes([fire_cls, smoke_cls])
+        c = build(config)
     except DetectorError as exc:
         logger.critical("Модель не запущена: %s", exc)
         return
 
-    # --- Аналитика (не зависит от конкретных моделей) ------------------------
-    zones = load_zones(zones_cfg["configuration_file"]) if zones_cfg["enabled"] else []
-    zone_monitor = ZoneMonitor(zones, n=n, m=m, cooldown_sec=cooldown)
-    presence = PresenceMonitor(n=n, m=m) if events_cfg.get("person_detected", False) else None
-    ppe_monitor = PPEMonitor(
-        n=int(ppe_cfg["confirmation_n"]), m=int(ppe_cfg["confirmation_m"]), cooldown_sec=cooldown,
-        min_person_height=int(ppe_cfg["min_person_height"]), helmet_region=float(ppe_cfg["helmet_region"]),
-        helmet_class=ppe_cfg["helmet_class"], vest_class=ppe_cfg["vest_class"],
-        min_person_confidence=float(ppe_cfg.get("min_person_confidence", 0.0)),
-        edge_margin=int(ppe_cfg.get("edge_margin", 0)),
-    ) if ppe_detector else None
-    fs_monitor = FireSmokeMonitor(
-        classes={fire_cls: "fire_detected", smoke_cls: "smoke_detected"},
-        n=int(fs_cfg["confirmation_n"]), m=int(fs_cfg["confirmation_m"]), cooldown_sec=cooldown,
-        min_confidence={fire_cls: float(fs_cfg["fire_confidence"]), smoke_cls: float(fs_cfg["smoke_confidence"])},
-        min_area=float(fs_cfg["min_area"]),
-    ) if fs_detector else None
-
-    # --- События, хранилище, мониторинг ---------------------------------------
     storage = EventStorage(storage_cfg["root"], save_snapshot=bool(storage_cfg["save_snapshot"]),
                            retention_days=int(storage_cfg["retention_days"]))
     storage.cleanup()
-    engine = EventEngine(camera_id, storage)
+    engine = EventEngine(video_cfg.get("camera_id", "cam_01"), storage)
     monitor_cfg = config["monitoring"]
     system_monitor = SystemMonitor(float(monitor_cfg["interval_seconds"])) if monitor_cfg["enabled"] else None
-
     source = VideoSource(
-        source=video_cfg["source"], camera_id=camera_id,
+        source=video_cfg["source"], camera_id=video_cfg.get("camera_id", "cam_01"),
         reconnect_interval=float(video_cfg["reconnect_interval"]),
         reconnect_attempts=int(config["reliability"]["reconnect_attempts"]),
         read_timeout=float(video_cfg["read_timeout"]),
         on_event=engine.camera_event,   # camera_stream_lost / camera_stream_restored
     )
     logger.info("Запуск: зон %d, tracking %s, СИЗ %s, дым/огонь %s, person_detected %s, события -> %s",
-                len(zones), track_cfg["enabled"], ppe_cfg["enabled"], fs_cfg["enabled"],
-                presence is not None, storage.root)
+                len(c.zones), track_cfg["enabled"], c.ppe_detector is not None,
+                c.fs_detector is not None, c.presence is not None, storage.root)
 
     target_fps = float(video_cfg.get("target_fps", 0))
     frame_interval = 1.0 / target_fps if target_fps > 0 else 0.0
     fps_meter = FPSMeter(window=30)
-    banner_text, banner_until = "", 0.0
+    watcher = OverridesWatcher()
+    banner_text, banner_until, fps = "", 0.0, 0.0
+    started, last_status = time.time(), 0.0
+
+    def publish(state: str) -> None:
+        resources = system_monitor.last if system_monitor else {}
+        write_status(status_dict(state, c, source, config, fps, engine, started, resources))
 
     try:
         source.open()
-        cv2.namedWindow(WINDOW_NAME, cv2.WINDOW_NORMAL)
-        cv2.resizeWindow(WINDOW_NAME, 1280, 720)
+        cv2.namedWindow(WINDOW_NAME, cv2.WINDOW_NORMAL)   # окно можно менять по размеру
+        cv2.resizeWindow(WINDOW_NAME, 1280, 720)           # и оно влезает в экран целиком
         while True:
             loop_start = time.perf_counter()
             frame = source.read()
             h, w = frame.shape[:2]
             now = time.monotonic()
 
-            # 1. Детекция
-            detections = (detector.track(frame, tracker=track_cfg["tracker"])
-                          if track_cfg["enabled"] else detector.predict(frame))
-            ppe_items = ppe_detector.predict(frame) if ppe_detector else []
-            fs_items = fs_detector.predict(frame) if fs_detector else []
-
-            # 2. Аналитика -> кандидаты в события
-            found = zone_monitor.update(detections, w, h, now)
-            if presence:
-                found += presence.update(detections, w, h)
-            ppe_statuses = {}
-            if ppe_monitor:
-                ppe_events, ppe_statuses = ppe_monitor.update(detections, ppe_items, w, h, now)
-                found += ppe_events
-            if fs_monitor:
-                found += fs_monitor.update(fs_items, w, h, now, video_time=source.position_sec)
+            # 1-2. Модели и аналитика
+            detections, ppe_items, fs_items = detect(c, frame, track_cfg["enabled"], track_cfg["tracker"])
+            found, ppe_statuses = analyze(c, detections, ppe_items, fs_items, w, h, now, source.position_sec)
 
             # 3. Отрисовка
-            draw_zones(frame, {z.name: to_pixels(z.polygon, w, h) for z in zones}, zone_monitor.occupied)
+            draw_zones(frame, {z.name: to_pixels(z.polygon, w, h) for z in c.zones}, c.zone_monitor.occupied)
             draw_detections(frame, detections)
             draw_points(frame, [bottom_center(d) for d in detections])
             draw_ppe_items(frame, ppe_items)
@@ -152,7 +148,7 @@ def main() -> None:
                 if status.checked:
                     draw_ppe_status(frame, detections[index], status.helmet, status.vest,
                                     status.helmet_violation or status.vest_violation)
-            draw_fire_smoke(frame, fs_items, fire_cls, smoke_cls)
+            draw_fire_smoke(frame, fs_items, c.fire_cls, c.smoke_cls)
 
             # 4. События: snapshot - кадр с разметкой, на котором событие подтвердилось
             for item in found:
@@ -162,12 +158,21 @@ def main() -> None:
                 banner_text = f"{event.event_type}: {item.class_name}{track}" + (f" in {zone}" if zone else "")
                 banner_until = now + BANNER_SECONDS
 
+            # 5. Мониторинг, статус для API, настройки из API
             fps = fps_meter.tick()
             if system_monitor:
                 system_monitor.maybe_log(fps, now)
+            if time.time() - last_status >= STATUS_EVERY_SEC:
+                last_status = time.time()
+                publish("running")
+                overrides = watcher.check()
+                if overrides:
+                    apply_overrides(c, overrides, config["events"])
+                    logger.info("Применены настройки из API: %s", overrides)
+
             counts = Counter(d.class_name for d in detections)
             draw_info(frame, [
-                f"FPS: {fps:.1f}  device: {detector.device}",
+                f"FPS: {fps:.1f}  device: {c.detector.device}",
                 "  ".join(f"{k}: {v}" for k, v in sorted(counts.items())) or "no objects",
                 f"events: {engine.count}",
             ])
@@ -187,6 +192,7 @@ def main() -> None:
         logger.info("Остановлено пользователем (Ctrl+C)")
     finally:
         source.close()
+        publish("stopped")
         cv2.destroyAllWindows()
         logger.info("Завершение работы, событий за сеанс: %d", engine.count)
 

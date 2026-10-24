@@ -95,3 +95,7 @@ events:
   confirmation_m: 5
   cooldown_sec: 10
   person_detected: true
+benchmark:
+    video: "data/videos/worker-zone-detection.mp4"
+    frames: 300
+    warmup: 20

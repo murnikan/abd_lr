@@ -66,7 +66,11 @@ class Detector:
                 f"Файл весов повреждён или имеет неверный формат: {self.model_path} ({exc})"
             ) from exc
 
+        self.model.overrides["device"] = self.device
+
         self.names: dict[int, str] = self.model.names
+        # время стадий последнего кадра от ultralytics: preprocess / inference / postprocess, мс
+        self.last_speed: dict[str, float] = {}
         unknown = [c for c in (self.classes or []) if c not in self.names]
         if unknown:
             logger.error("Классов %s нет в модели %s", unknown, self.model_path.name)
@@ -122,6 +126,7 @@ class Detector:
 
     def _to_detections(self, result) -> list[Detection]:
         """Перевод результата ultralytics в наш нейтральный формат Detection."""
+        self.last_speed = dict(getattr(result, "speed", None) or {})
         detections: list[Detection] = []
         for box in result.boxes:
             class_id = int(box.cls.item())
