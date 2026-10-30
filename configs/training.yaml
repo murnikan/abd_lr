@@ -19,11 +19,31 @@ prepare:
     16: vest
     12: head
 
+# scripts/prepare_ppe2_dataset.py: набор E02 из SH17, SHRJ и SFCHD
+prepare_ppe2:
+  sh17_dir: "datasets/ppe"            # уже собранный набор E01, его разбиение не меняется
+  shrj_dir: "datasets/raw/shrj/safety-Helmet-Reflective-Jacket"
+  sfchd_dir: "datasets/raw/sfchd/QY_final_dataset"
+  output_dir: "datasets/ppe2"
+  max_image_side: 640
+  seed: 42
+  duplicate_max_distance: 5
+  max_images_per_camera: 200          # SFCHD: снимки одной камеры похожи, больше брать незачем
+  split:                              # для SHRJ и SFCHD
+    train: 0.70
+    val: 0.15
+    test: 0.15
+  # исходный id класса -> новый id (helmet=0, vest=1)
+  sh17_class_map: {1: 0, 2: 1}
+  shrj_class_map: {0: 0, 1: 1}
+  sfchd_class_map: {1: 0}             # safety_clothes в SFCHD - рабочая форма, не сигнальный жилет
+
 # scripts/train.py и scripts/evaluate.py
 train:
-  experiment: "E01"                   # имя эксперимента (журнал docs/experiments.md)
+  experiment: "E02"                   # имя эксперимента (журнал docs/experiments.md)
   base_model: "models/yolo26n.pt"     # предобученная модель (COCO)
-  data: "configs/dataset.yaml"        # создаётся скриптом подготовки
+  data: "configs/dataset_ppe2.yaml"   # создаётся скриптом подготовки; test = test SH17
+  extra_test_data: "configs/dataset_ppe2_new.yaml"   # вторая оценка: test новых источников
   epochs: 50
   image_size: 640
   batch: 16
