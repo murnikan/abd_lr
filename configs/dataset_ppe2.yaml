@@ -1,0 +1,8 @@
+# Создано scripts/prepare_ppe2_dataset.py - вручную не править. test = test SH17, как у E01.
+path: datasets/ppe2
+train: images/train
+val: images/val
+test: images/test
+names:
+  0: helmet
+  1: vest
