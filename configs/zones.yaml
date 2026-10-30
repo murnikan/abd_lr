@@ -2,14 +2,19 @@
 # (1, 1) - правый нижний, поэтому зона не зависит от разрешения видео.
 # Нарисовать свою зону мышкой: python -m scripts.pick_zone
 zones:
-  restricted_01:
+  #restricted_01:
+  #  classes: [person, bicycle, car, motorcycle, bus, truck]
+   # polygon:
+    #  - [0.15, 0.20]
+    #  - [0.85, 0.20]
+     # - [0.90, 0.90]
+     # - [0.10, 0.90]
+
+lines:
+  line_01:
     classes: [person, bicycle, car, motorcycle, bus, truck]
-    polygon:
-      - [ 0.199, 0.510 ]
-      - [ 0.306, 0.669 ]
-      - [ 0.502, 0.471 ]
-      - [ 0.436, 0.411 ]
-
-
+    points:
+      - [ 0.048, 0.676 ]
+      - [0.530, 0.498]
 
 

@@ -61,6 +61,27 @@ def draw_zones(frame: np.ndarray, zones_px: dict[str, list[tuple[int, int]]],
     return frame
 
 
+LINE_COLOR = (0, 165, 255)       # оранжевый - линия подсчёта
+
+
+def draw_lines(frame: np.ndarray, lines_px: dict[str, tuple[tuple[int, int], tuple[int, int]]],
+               counts: dict[str, dict[str, int]]) -> np.ndarray:
+    """Линия подсчёта, стрелка в сторону "in" и счётчики in / out."""
+    for name, (a, b) in lines_px.items():
+        cv2.line(frame, a, b, LINE_COLOR, 3)
+        mid = ((a[0] + b[0]) // 2, (a[1] + b[1]) // 2)
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        length = max((dx * dx + dy * dy) ** 0.5, 1.0)
+        # перпендикуляр влево от направления a -> b - туда идёт "in"
+        tip = (int(mid[0] + dy / length * 40), int(mid[1] - dx / length * 40))
+        cv2.arrowedLine(frame, mid, tip, LINE_COLOR, 2, tipLength=0.3)
+        cv2.putText(frame, "in", tip, FONT, 0.6, LINE_COLOR, 2, cv2.LINE_AA)
+        c = counts.get(name, {"in": 0, "out": 0})
+        cv2.putText(frame, f"{name}  in: {c['in']} | out: {c['out']}", (a[0], a[1] - 10),
+                    FONT, 0.7, LINE_COLOR, 2, cv2.LINE_AA)
+    return frame
+
+
 def draw_points(frame: np.ndarray, points: list[tuple[int, int]]) -> np.ndarray:
     """Точки, по которым проверяется попадание в зону (низ рамки)."""
     for x, y in points:

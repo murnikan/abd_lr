@@ -16,6 +16,7 @@ EVENT_TYPES = {
     "person_detected", "person_in_restricted_zone", "vehicle_in_restricted_zone",
     "ppe_helmet_missing", "ppe_vest_missing", "smoke_detected", "fire_detected",
     "spill_detected", "camera_stream_lost", "camera_stream_restored",
+    "line_crossed",
 }
 
 
@@ -78,6 +79,9 @@ class EventEngine:
         details = {"class_name": item.class_name}
         if getattr(item, "zone", None):
             details["zone"] = item.zone
+        if getattr(item, "line", None):            # line_crossed: линия и направление
+            details["line"] = item.line
+            details["direction"] = item.direction
         if getattr(item, "video_time", None) is not None:
             details["video_time"] = item.video_time
         if hasattr(item, "bbox"):

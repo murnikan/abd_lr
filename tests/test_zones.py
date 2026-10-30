@@ -89,5 +89,5 @@ def test_load_zones_rejects_bad_coordinates(tmp_path):
 
 
 def test_load_project_zones():
-    zones = load_zones("configs/zones.yaml")
-    assert zones and len(zones[0].polygon) >= 3
+    zones = load_zones("configs/zones.yaml")   # зон может и не быть - только линии
+    assert all(len(z.polygon) >= 3 for z in zones)

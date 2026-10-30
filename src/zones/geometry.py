@@ -20,3 +20,24 @@ def point_in_polygon(point: tuple[int, int], polygon_px: list[tuple[int, int]]) 
     """True, если точка внутри многоугольника или на его границе."""
     contour = np.array(polygon_px, dtype=np.int32)
     return cv2.pointPolygonTest(contour, (float(point[0]), float(point[1])), False) >= 0
+
+
+def side_of_line(point: tuple[int, int], a: tuple[int, int], b: tuple[int, int]) -> int:
+    """С какой стороны от направления a -> b лежит точка (координаты кадра, y вниз).
+
+    +1 - справа, -1 - слева, 0 - ровно на прямой. Знак векторного произведения
+    (b - a) x (point - a)."""
+    cross = (b[0] - a[0]) * (point[1] - a[1]) - (b[1] - a[1]) * (point[0] - a[0])
+    if cross > 0:
+        return 1
+    if cross < 0:
+        return -1
+    return 0
+
+
+def segments_intersect(p1: tuple[int, int], p2: tuple[int, int],
+                       a: tuple[int, int], b: tuple[int, int]) -> bool:
+    """Пересекается ли отрезок движения p1-p2 с отрезком линии a-b.
+    Концы отрезков лежат по разные стороны друг от друга (касание считается)."""
+    return (side_of_line(p1, a, b) * side_of_line(p2, a, b) <= 0
+            and side_of_line(a, p1, p2) * side_of_line(b, p1, p2) <= 0)
