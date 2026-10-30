@@ -22,6 +22,7 @@ from src.inference.detector import DetectorError
 from src.inference.drawing import (
     draw_banner,
     draw_detections,
+    draw_lines,
     draw_fire_smoke,
     draw_info,
     draw_points,
@@ -78,6 +79,8 @@ def status_dict(state: str, c: Components, source: VideoSource, config: dict, fp
                        **({f"{k}_confidence": v for k, v in c.fs_monitor.min_confidence.items()}
                           if c.fs_monitor else {})},
         "zones": [z.name for z in c.zones],
+        "lines": ({ln.name: c.line_monitor.counts[ln.name] for ln in c.lines}
+                  if c.line_monitor else {}),
         "events_session": engine.count,
         "uptime_sec": round(time.time() - started),
         "resources": resources,
@@ -141,6 +144,9 @@ def main() -> None:
 
             # 3. Отрисовка
             draw_zones(frame, {z.name: to_pixels(z.polygon, w, h) for z in c.zones}, c.zone_monitor.occupied)
+            if c.line_monitor:
+                draw_lines(frame, {ln.name: tuple(to_pixels(ln.points, w, h)) for ln in c.lines},
+                           c.line_monitor.counts)
             draw_detections(frame, detections)
             draw_points(frame, [bottom_center(d) for d in detections])
             draw_ppe_items(frame, ppe_items)
@@ -154,8 +160,12 @@ def main() -> None:
             for item in found:
                 event = engine.from_analytics(item, frame)
                 track = f" #{event.track_id}" if event.track_id is not None else ""
-                zone = event.details.get("zone")
-                banner_text = f"{event.event_type}: {item.class_name}{track}" + (f" in {zone}" if zone else "")
+                zone, line = event.details.get("zone"), event.details.get("line")
+                banner_text = f"{event.event_type}: {item.class_name}{track}"
+                if zone:
+                    banner_text += f" in {zone}"
+                if line:
+                    banner_text += f" {line} ({event.details['direction']})"
                 banner_until = now + BANNER_SECONDS
 
             # 5. Мониторинг, статус для API, настройки из API

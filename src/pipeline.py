@@ -5,14 +5,15 @@
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from src.analytics.fire_smoke import FireSmokeMonitor
+from src.analytics.line_monitor import LineMonitor
 from src.analytics.ppe import PPEMonitor
 from src.analytics.presence import PresenceMonitor
 from src.analytics.zone_monitor import ZoneMonitor
 from src.inference.detector import Detector
-from src.zones.zones import Zone, load_zones
+from src.zones.zones import Line, Zone, load_lines, load_zones
 
 
 @dataclass
@@ -27,12 +28,15 @@ class Components:
     fs_monitor: FireSmokeMonitor | None
     fire_cls: str
     smoke_cls: str
+    lines: list[Line] = field(default_factory=list)
+    line_monitor: LineMonitor | None = None
 
 
-def make_detector(model: str, confidence: float, inf_cfg: dict, classes=None) -> Detector:
+def make_detector(model: str, confidence: float, inf_cfg: dict, classes=None,
+                  keep_confidence: float | None = None) -> Detector:
     return Detector(model_path=model, confidence=confidence,
                     iou=float(inf_cfg["iou_threshold"]), image_size=int(inf_cfg["image_size"]),
-                    device=str(inf_cfg["device"]), classes=classes)
+                    device=str(inf_cfg["device"]), classes=classes, keep_confidence=keep_confidence)
 
 
 def make_zone_monitor(zones: list[Zone], events_cfg: dict) -> ZoneMonitor:
@@ -47,8 +51,10 @@ def build(config: dict) -> Components:
     cooldown = float(events_cfg["cooldown_sec"])
     fire_cls, smoke_cls = fs_cfg["fire_class"].lower(), fs_cfg["smoke_class"].lower()
 
+    keep = config["tracking"].get("keep_confidence")   # гистерезис tracking, None - выключен
     detector = make_detector(inf_cfg["model"], float(inf_cfg["confidence_threshold"]),
-                             inf_cfg, inf_cfg.get("classes"))
+                             inf_cfg, inf_cfg.get("classes"),
+                             keep_confidence=None if keep is None else float(keep))
     ppe_detector = (make_detector(ppe_cfg["model"], float(ppe_cfg["confidence_threshold"]), inf_cfg)
                     if ppe_cfg["enabled"] else None)
     fs_detector = None
@@ -58,6 +64,9 @@ def build(config: dict) -> Components:
         fs_detector.require_classes([fire_cls, smoke_cls])
 
     zones = load_zones(config["zones"]["configuration_file"]) if config["zones"]["enabled"] else []
+    lines = load_lines(config["zones"]["configuration_file"]) if config["zones"]["enabled"] else []
+    line_monitor = (LineMonitor(lines, confirm_frames=int(events_cfg.get("line_confirm_frames", 3)))
+                    if lines else None)
     presence = (PresenceMonitor(n=int(events_cfg["confirmation_n"]), m=int(events_cfg["confirmation_m"]))
                 if events_cfg.get("person_detected", False) else None)
     ppe_monitor = PPEMonitor(
@@ -75,7 +84,8 @@ def build(config: dict) -> Components:
     ) if fs_detector else None
 
     return Components(detector, ppe_detector, fs_detector, zones, make_zone_monitor(zones, events_cfg),
-                      presence, ppe_monitor, fs_monitor, fire_cls, smoke_cls)
+                      presence, ppe_monitor, fs_monitor, fire_cls, smoke_cls,
+                      lines=lines, line_monitor=line_monitor)
 
 
 def detect(c: Components, frame, tracking: bool, tracker: str):
@@ -90,6 +100,8 @@ def analyze(c: Components, detections, ppe_items, fs_items, w: int, h: int, now:
             video_time: float | None):
     """Шаг 2 конвейера: аналитика -> кандидаты в события и статусы СИЗ для отрисовки."""
     found = c.zone_monitor.update(detections, w, h, now)
+    if c.line_monitor:
+        found += c.line_monitor.update(detections, w, h, now)
     if c.presence:
         found += c.presence.update(detections, w, h)
     ppe_statuses = {}

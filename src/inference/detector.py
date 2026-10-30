@@ -9,6 +9,7 @@ from ultralytics import YOLO
 
 from src.config import PROJECT_ROOT
 from src.inference.types import Detection
+from src.tracking.hysteresis import TrackHysteresis
 
 logger = logging.getLogger("vision.inference")
 
@@ -31,6 +32,15 @@ def resolve_device(device: str) -> str:
     return "cuda:0" if torch.cuda.is_available() else "cpu"
 
 
+def resolve_tracker(tracker: str) -> str:
+    """Свой конфиг трекера (configs/bytetrack.yaml) - путь от корня проекта.
+    Иначе имя встроенного конфига ultralytics ("bytetrack.yaml", "botsort.yaml")."""
+    path = Path(tracker)
+    if not path.is_absolute():
+        path = PROJECT_ROOT / path
+    return str(path) if path.is_file() else tracker
+
+
 class Detector:
     """Обёртка над YOLO: принимает кадр, возвращает список Detection."""
 
@@ -42,9 +52,13 @@ class Detector:
         image_size: int = 640,
         device: str = "auto",
         classes: list[int] | None = None,
+        keep_confidence: float | None = None,
     ):
         self.model_path = resolve_model_path(model_path)
         self.confidence = confidence
+        # гистерезис для tracking: подтверждённый трек держится на рамках от keep_confidence
+        self.keep_confidence = keep_confidence
+        self.hysteresis = TrackHysteresis() if keep_confidence is not None else None
         self.iou = iou
         self.image_size = image_size
         self.classes = list(classes) if classes else None
@@ -66,8 +80,6 @@ class Detector:
                 f"Файл весов повреждён или имеет неверный формат: {self.model_path} ({exc})"
             ) from exc
 
-        self.model.overrides["device"] = self.device
-
         self.names: dict[int, str] = self.model.names
         # время стадий последнего кадра от ultralytics: preprocess / inference / postprocess, мс
         self.last_speed: dict[str, float] = {}
@@ -79,8 +91,8 @@ class Detector:
                 f"Доступные: {self.names}. Исправьте inference.classes в configs/configuration.yaml"
             )
         logger.info(
-            "Модель загружена: %s, устройство: %s, conf=%.2f, классы: %s",
-            self.model_path.name, self.device, self.confidence,
+            "Модель загружена: %s, устройство: %s, conf=%.2f, keep=%s, классы: %s",
+            self.model_path.name, self.device, self.confidence, self.keep_confidence,
             [self.names[c] for c in self.classes] if self.classes else "все",
         )
 
@@ -106,13 +118,24 @@ class Detector:
 
     def track(self, frame: np.ndarray, tracker: str = "bytetrack.yaml") -> list[Detection]:
         """Детекция + tracking: у каждого объекта появляется track_id,
-        который сохраняется между кадрами (persist=True)."""
+        который сохраняется между кадрами (persist=True).
+
+        С гистерезисом модель отдаёт трекеру и слабые рамки (от keep_confidence):
+        ByteTrack продлевает по ним уже известные треки при частичном перекрытии.
+        Затем TrackHysteresis оставляет только треки, хоть раз достигшие
+        основного порога confidence."""
+        args = self._common_args()
+        if self.hysteresis is not None:
+            args["conf"] = min(self.keep_confidence, self.confidence)
         try:
-            result = self.model.track(frame, persist=True, tracker=tracker, **self._common_args())[0]
+            result = self.model.track(frame, persist=True, tracker=resolve_tracker(tracker), **args)[0]
         except Exception as exc:
             logger.error("Ошибка tracking: %s", exc)
             raise DetectorError(f"Ошибка tracking: {exc}") from exc
-        return self._to_detections(result)
+        detections = self._to_detections(result)
+        if self.hysteresis is not None:
+            detections = self.hysteresis.filter(detections, self.confidence)
+        return detections
 
     def _common_args(self) -> dict:
         return {

@@ -1,0 +1,9 @@
+# Конфиг трекера ByteTrack (подключается в configuration.yaml: tracking.tracker).
+# Значения как у встроенного bytetrack.yaml ultralytics, кроме track_buffer.
+tracker_type: bytetrack
+track_high_thresh: 0.25   # первый этап сопоставления: уверенные рамки
+track_low_thresh: 0.1     # второй этап: слабые рамки продлевают уже известные треки
+new_track_thresh: 0.25    # с какой уверенности трекер заводит новый трек
+track_buffer: 60          # сколько кадров помнить пропавший объект (было 30): ~3 с при 20 FPS
+match_thresh: 0.8         # порог сопоставления рамок (стоимость по IoU)
+fuse_score: True          # учитывать уверенность рамки при сопоставлении
