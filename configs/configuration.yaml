@@ -39,7 +39,7 @@ ppe:
   confirmation_n: 12
   confirmation_m: 15
   min_person_confidence: 0.5   # СИЗ проверяем только у уверенно найденных людей
-  edge_margin: 5               # человек ближе 5 px к краю кадра виден не целиком - не проверяем
+  edge_margin: 30              # человек ближе 30 px к краю кадра виден не целиком - не проверяем
 
 fire_smoke:
   enabled: true
