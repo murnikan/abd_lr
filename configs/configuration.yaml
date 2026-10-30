@@ -30,7 +30,7 @@ zones:
 
 ppe:
   enabled: true
-  model: "models/ppe_E01.pt"
+  model: "models/ppe_E02.pt"
   confidence_threshold: 0.25
   helmet_class: "helmet"
   vest_class: "vest"
