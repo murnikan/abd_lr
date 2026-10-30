@@ -1,0 +1,18 @@
+# Конфиг трекера BoT-SORT с ReID (подключается в configuration.yaml: tracking.tracker).
+# Пороги как в configs/bytetrack.yaml. Отличие - сравнение внешнего вида (ReID):
+# после перекрытия человек сопоставляется не только по положению рамки, но и по тому,
+# как он выглядит. У YOLO26 признаки из самого детектора взять нельзя (голова end-to-end),
+# поэтому внешний вид считает отдельная маленькая модель yolo26n-cls.pt (официальные веса
+# Ultralytics, скачиваются командой python -m scripts.download_model).
+tracker_type: botsort
+track_high_thresh: 0.4
+track_low_thresh: 0.1
+new_track_thresh: 0.4
+track_buffer: 60
+match_thresh: 0.8
+fuse_score: True
+gmc_method: none          # компенсация движения камеры; камера неподвижна - выключено (быстрее)
+proximity_thresh: 0.5     # ReID проверяется только для рамок, которые достаточно близко (IoU)
+appearance_thresh: 0.8    # насколько похожим должен быть внешний вид
+with_reid: True
+model: "models/yolo26n-cls.pt"   # путь от корня проекта (скрипты запускаются из корня)

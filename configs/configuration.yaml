@@ -5,7 +5,7 @@ project:
 
 video:
   camera_id: "cam_01"
-  source: "data/videos/people-detection.mp4"
+  source: "data/videos/street_washing.mp4"
   reconnect_interval: 5
   read_timeout: 10
   target_fps: 25
@@ -20,8 +20,9 @@ inference:
   classes: [0, 1, 2, 3, 5, 7]
 
 tracking:
-  enabled: true
-  tracker: "bytetrack.yaml"
+     enabled: true
+     tracker: "configs/botsort_reid.yaml"   # на слабом железе - "configs/bytetrack.yaml"
+     keep_confidence: 0.1   # гистерезис: подтверждённый трек держится от 0.1
 
 zones:
   enabled: true
