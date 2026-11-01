@@ -31,3 +31,5 @@ Thumbs.db
 runs/
 /events/
 /runtime/
+# заметки для Claude Code
+CLAUDE.md

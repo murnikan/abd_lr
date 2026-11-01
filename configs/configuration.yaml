@@ -5,7 +5,7 @@ project:
 
 video:
   camera_id: "cam_01"
-  source: "data/videos/street_washing.mp4"
+  source: "data/videos/street.mp4"
   reconnect_interval: 5
   read_timeout: 10
   target_fps: 25
@@ -21,7 +21,7 @@ inference:
 
 tracking:
      enabled: true
-     tracker: "configs/botsort_reid.yaml"   # на слабом железе - "configs/bytetrack.yaml"
+     tracker: "configs/bytetrack.yaml"   # меньше лишних ID, но медленнее - "configs/botsort_reid.yaml"
      keep_confidence: 0.1   # гистерезис: подтверждённый трек держится от 0.1
 
 zones:
