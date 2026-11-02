@@ -1,4 +1,5 @@
-"""Эксперимент: устойчивость tracking до и после гистерезиса, ByteTrack против BoT-SORT с ReID.
+"""Эксперимент: устойчивость tracking до и после гистерезиса, возврат ID по гистограмме,
+ByteTrack против BoT-SORT с ReID.
 
 Запуск из корня проекта:
     python -m scripts.count_tracks                          (видео из video.source)
@@ -21,20 +22,22 @@ import yaml
 
 from src.config import PROJECT_ROOT, load_config
 from src.inference.detector import Detector
+from src.tracking.appearance import make_appearance
 
 VEHICLES = {"bicycle", "car", "motorcycle", "bus", "truck"}
 SHORT_TRACK = 10        # трек короче 10 кадров считаем обрывком
 KEEP = 0.1              # порог, на котором держится подтверждённый трек
 # Сколько людей в ролике на самом деле (посчитано вручную; вышел из кадра и вернулся - два)
 REAL_PEOPLE = {"street_washing.mp4": "11-12", "worker-zone-detection.mp4": "6",
-               "people-detection.mp4": "7"}
+               "people-detection.mp4": "7", "street.mp4": "23"}
 
-# (название, keep_confidence, базовый конфиг трекера, что в нём поменять)
+# (название, keep_confidence, базовый конфиг трекера, что в нём поменять, возврат ID по гистограмме)
 VARIANTS = [
     ("до: ByteTrack по умолчанию, без гистерезиса", None, "configs/bytetrack.yaml",
-     {"track_buffer": 30, "track_high_thresh": 0.25, "new_track_thresh": 0.25}),
-    ("ByteTrack + гистерезис (текущий configs/bytetrack.yaml)", KEEP, "configs/bytetrack.yaml", {}),
-    ("BoT-SORT + ReID + гистерезис (configs/botsort_reid.yaml)", KEEP, "configs/botsort_reid.yaml", {}),
+     {"track_buffer": 30, "track_high_thresh": 0.25, "new_track_thresh": 0.25}, False),
+    ("ByteTrack + гистерезис (configs/bytetrack.yaml)", KEEP, "configs/bytetrack.yaml", {}, False),
+    ("ByteTrack + гистерезис + гистограмма (tracking.appearance)", KEEP, "configs/bytetrack.yaml", {}, True),
+    ("BoT-SORT + ReID + гистерезис (configs/botsort_reid.yaml)", KEEP, "configs/botsort_reid.yaml", {}, False),
 ]
 
 
@@ -48,11 +51,15 @@ def make_tracker_yaml(base_file: str, changes: dict, index: int) -> str:
     return str(path)
 
 
-def run_variant(video, config: dict, keep, tracker: str) -> dict:
+def run_variant(video, config: dict, keep, tracker: str, use_appearance: bool) -> dict:
     inf = config["inference"]
+    # параметры гистограммы - из tracking.appearance, включается только в своём варианте
+    appearance = (make_appearance({**config["tracking"]["appearance"], "enabled": True})
+                  if use_appearance else None)
     detector = Detector(inf["model"], confidence=float(inf["confidence_threshold"]),
                         iou=float(inf["iou_threshold"]), image_size=int(inf["image_size"]),
-                        device=str(inf["device"]), classes=inf.get("classes"), keep_confidence=keep)
+                        device=str(inf["device"]), classes=inf.get("classes"), keep_confidence=keep,
+                        appearance=appearance)
 
     cap = cv2.VideoCapture(str(video))
     if not cap.isOpened():
@@ -93,6 +100,7 @@ def run_variant(video, config: dict, keep, tracker: str) -> dict:
         "person_frames": person_frames,
         "vehicle_frames": vehicle_frames,
         "ms": total_ms / frames if frames else 0.0,
+        "reused": detector.hysteresis.reused if detector.hysteresis else 0,
     }
 
 
@@ -106,15 +114,15 @@ def main() -> None:
         path = PROJECT_ROOT / video
         lines += [f"## {path.name}", "",
                   "| Вариант | ID людей | ID транспорта | Обрывков | Покрытие треков | "
-                  "Кадров с людьми | Кадров с транспортом | мс/кадр |",
-                  "|---|---|---|---|---|---|---|---|"]
-        for index, (title, keep, base_file, changes) in enumerate(VARIANTS):
+                  "Кадров с людьми | Кадров с транспортом | Возвратов ID | мс/кадр |",
+                  "|---|---|---|---|---|---|---|---|---|"]
+        for index, (title, keep, base_file, changes, use_appearance) in enumerate(VARIANTS):
             print(f"{path.name}: {title} ...")
             tracker = make_tracker_yaml(base_file, changes, index)
-            r = run_variant(path, config, keep, tracker)
+            r = run_variant(path, config, keep, tracker, use_appearance)
             lines.append(f"| {title} | {r['person_ids']} | {r['vehicle_ids']} | {r['short']} | "
                          f"{r['coverage']:.1f} % | {r['person_frames']}/{r['frames']} | "
-                         f"{r['vehicle_frames']}/{r['frames']} | {r['ms']:.1f} |")
+                         f"{r['vehicle_frames']}/{r['frames']} | {r['reused']} | {r['ms']:.1f} |")
         lines += ["", f"Реальное число людей в ролике: {REAL_PEOPLE.get(path.name, '___ (посчитать вручную)')}", ""]
 
     text = "\n".join(lines)

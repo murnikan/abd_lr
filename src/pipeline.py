@@ -13,6 +13,7 @@ from src.analytics.ppe import PPEMonitor
 from src.analytics.presence import PresenceMonitor
 from src.analytics.zone_monitor import ZoneMonitor
 from src.inference.detector import Detector
+from src.tracking.appearance import make_appearance
 from src.zones.zones import Line, Zone, load_lines, load_zones
 
 
@@ -33,10 +34,11 @@ class Components:
 
 
 def make_detector(model: str, confidence: float, inf_cfg: dict, classes=None,
-                  keep_confidence: float | None = None) -> Detector:
+                  keep_confidence: float | None = None, appearance=None) -> Detector:
     return Detector(model_path=model, confidence=confidence,
                     iou=float(inf_cfg["iou_threshold"]), image_size=int(inf_cfg["image_size"]),
-                    device=str(inf_cfg["device"]), classes=classes, keep_confidence=keep_confidence)
+                    device=str(inf_cfg["device"]), classes=classes, keep_confidence=keep_confidence,
+                    appearance=appearance)
 
 
 def make_zone_monitor(zones: list[Zone], events_cfg: dict) -> ZoneMonitor:
@@ -54,7 +56,8 @@ def build(config: dict) -> Components:
     keep = config["tracking"].get("keep_confidence")   # гистерезис tracking, None - выключен
     detector = make_detector(inf_cfg["model"], float(inf_cfg["confidence_threshold"]),
                              inf_cfg, inf_cfg.get("classes"),
-                             keep_confidence=None if keep is None else float(keep))
+                             keep_confidence=None if keep is None else float(keep),
+                             appearance=make_appearance(config["tracking"].get("appearance")))
     ppe_detector = (make_detector(ppe_cfg["model"], float(ppe_cfg["confidence_threshold"]), inf_cfg)
                     if ppe_cfg["enabled"] else None)
     fs_detector = None

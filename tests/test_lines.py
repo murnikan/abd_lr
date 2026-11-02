@@ -44,6 +44,15 @@ def test_cross_up_is_in_and_back_is_out():
     assert up[0].event_type in EVENT_TYPES
 
 
+def test_line_flashes_after_crossing():
+    """Пересечение на 4-м кадре (t=4): линия подсвечена 0.5 с, потом нет."""
+    m = LineMonitor([LINE], confirm_frames=3)
+    assert m.flashing(now=0.0, seconds=0.5) == set()
+    walk(m, [(500, 700), (500, 600), (500, 400), (500, 350), (500, 300)])
+    assert m.flashing(now=4.3, seconds=0.5) == {"gate"}
+    assert m.flashing(now=5.0, seconds=0.5) == set()
+
+
 def test_jitter_on_line_is_not_counted():
     """Рамка дрожит у линии: по одному кадру на другой стороне - пересечения нет."""
     m = LineMonitor([LINE], confirm_frames=3)

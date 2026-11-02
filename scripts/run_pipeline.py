@@ -146,7 +146,8 @@ def main() -> None:
             draw_zones(frame, {z.name: to_pixels(z.polygon, w, h) for z in c.zones}, c.zone_monitor.occupied)
             if c.line_monitor:
                 draw_lines(frame, {ln.name: tuple(to_pixels(ln.points, w, h)) for ln in c.lines},
-                           c.line_monitor.counts)
+                           c.line_monitor.counts,
+                           c.line_monitor.flashing(now, float(config["events"].get("line_flash_sec", 0.5))))
             draw_detections(frame, detections)
             draw_points(frame, [bottom_center(d) for d in detections])
             draw_ppe_items(frame, ppe_items)

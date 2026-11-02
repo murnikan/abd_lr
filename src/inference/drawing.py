@@ -62,13 +62,18 @@ def draw_zones(frame: np.ndarray, zones_px: dict[str, list[tuple[int, int]]],
 
 
 LINE_COLOR = (0, 165, 255)       # оранжевый - линия подсчёта
+LINE_FLASH_COLOR = (0, 0, 255)   # красный - линию только что пересекли
 
 
 def draw_lines(frame: np.ndarray, lines_px: dict[str, tuple[tuple[int, int], tuple[int, int]]],
-               counts: dict[str, dict[str, int]]) -> np.ndarray:
-    """Линия подсчёта, стрелка в сторону "in" и счётчики in / out."""
+               counts: dict[str, dict[str, int]], flashing: set[str] | None = None) -> np.ndarray:
+    """Линия подсчёта, стрелка в сторону "in" и счётчики in / out.
+    Линии из flashing (только что пересечённые) - красные и толще."""
     for name, (a, b) in lines_px.items():
-        cv2.line(frame, a, b, LINE_COLOR, 3)
+        if flashing and name in flashing:
+            cv2.line(frame, a, b, LINE_FLASH_COLOR, 7)
+        else:
+            cv2.line(frame, a, b, LINE_COLOR, 3)
         mid = ((a[0] + b[0]) // 2, (a[1] + b[1]) // 2)
         dx, dy = b[0] - a[0], b[1] - a[1]
         length = max((dx * dx + dy * dy) ** 0.5, 1.0)

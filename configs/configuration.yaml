@@ -23,6 +23,11 @@ tracking:
      enabled: true
      tracker: "configs/bytetrack.yaml"   # меньше лишних ID, но медленнее - "configs/botsort_reid.yaml"
      keep_confidence: 0.1   # гистерезис: подтверждённый трек держится от 0.1
+     appearance:            # возврат номера трека по гистограмме цвета и яркости внутри рамки
+       enabled: true
+       min_similarity: 0.6  # 1 - гистограммы одинаковые, 0 - совсем разные
+       max_distance: 1.5    # новый трек не дальше 1.5 высоты рамки от места, где пропал старый
+       max_lost_frames: 50  # сколько кадров помнить пропавший трек (~2.5 с при 20 FPS)
 
 zones:
   enabled: true
@@ -96,6 +101,7 @@ events:
   confirmation_m: 5
   cooldown_sec: 10
   person_detected: true
+  line_flash_sec: 0.5     # сколько секунд линия подсвечена после пересечения
 benchmark:
     video: "data/videos/worker-zone-detection.mp4"
     frames: 300

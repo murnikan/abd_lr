@@ -9,6 +9,7 @@ from ultralytics import YOLO
 
 from src.config import PROJECT_ROOT
 from src.inference.types import Detection
+from src.tracking.appearance import AppearanceMemory
 from src.tracking.hysteresis import TrackHysteresis
 
 logger = logging.getLogger("vision.inference")
@@ -53,12 +54,15 @@ class Detector:
         device: str = "auto",
         classes: list[int] | None = None,
         keep_confidence: float | None = None,
+        appearance: AppearanceMemory | None = None,
     ):
         self.model_path = resolve_model_path(model_path)
         self.confidence = confidence
-        # гистерезис для tracking: подтверждённый трек держится на рамках от keep_confidence
+        # гистерезис для tracking: подтверждённый трек держится на рамках от keep_confidence;
+        # appearance (возврат номера по гистограмме) работает только вместе с гистерезисом
         self.keep_confidence = keep_confidence
-        self.hysteresis = TrackHysteresis() if keep_confidence is not None else None
+        self.hysteresis = (TrackHysteresis(appearance=appearance)
+                           if keep_confidence is not None else None)
         self.iou = iou
         self.image_size = image_size
         self.classes = list(classes) if classes else None
@@ -134,7 +138,7 @@ class Detector:
             raise DetectorError(f"Ошибка tracking: {exc}") from exc
         detections = self._to_detections(result)
         if self.hysteresis is not None:
-            detections = self.hysteresis.filter(detections, self.confidence)
+            detections = self.hysteresis.filter(detections, self.confidence, frame)
         return detections
 
     def _common_args(self) -> dict:

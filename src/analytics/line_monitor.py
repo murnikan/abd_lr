@@ -52,6 +52,11 @@ class LineMonitor:
         self.frame_index = 0
         self.states: dict[tuple[str, int], _LineState] = {}
         self.counts = {line.name: {"in": 0, "out": 0} for line in lines}
+        self.last_crossed: dict[str, float] = {}   # имя линии -> время последнего пересечения (для подсветки)
+
+    def flashing(self, now: float, seconds: float) -> set[str]:
+        """Линии, которые пересекли не раньше чем seconds назад."""
+        return {name for name, t in self.last_crossed.items() if now - t <= seconds}
 
     def update(self, detections: list[Detection], frame_w: int, frame_h: int,
                now: float) -> list[LineEvent]:
@@ -94,6 +99,7 @@ class LineMonitor:
                         timestamp=now,
                     )
                     events.append(event)
+                    self.last_crossed[line.name] = now
                     logger.info("line_crossed line=%s direction=%s track_id=%s class=%s",
                                 line.name, direction, det.track_id, det.class_name)
                 state.side = side
