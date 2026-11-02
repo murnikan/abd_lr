@@ -39,6 +39,7 @@ class VideoSource:
     При потере потока пишет ошибку в журнал камеры и пытается
     переподключиться reconnect_attempts раз с паузой reconnect_interval.
     Видеофайл по окончании начинается сначала.
+    frame_step > 1 - обрабатывается только каждый frame_step-й кадр (быстрее на слабом железе).
     """
 
     def __init__(
@@ -49,8 +50,11 @@ class VideoSource:
         reconnect_attempts: int = 10,
         read_timeout: float = 10.0,
         on_event: Callable[[str], None] | None = None,
+        frame_step: int = 1,
     ):
         self.source = parse_source(source)
+        # отдаётся каждый frame_step-й кадр, остальные пропускаются без декодирования
+        self.frame_step = max(1, int(frame_step))
         # Вызывается с "camera_stream_lost" / "camera_stream_restored" (для Event Engine)
         self.on_event = on_event
         self.camera_id = camera_id
@@ -140,6 +144,11 @@ class VideoSource:
         if self.cap is None:
             self.open()
 
+        for _ in range(self.frame_step - 1):
+            if not self.cap.grab():     # конец файла или обрыв - разберётся read() ниже
+                break
+            self.frames_since_open += 1
+
         ok, frame = self.cap.read()
         if ok and frame is not None:
             self.frames_since_open += 1
@@ -163,6 +172,15 @@ class VideoSource:
             raise RuntimeError(f"[{self.camera_id}] нет кадров после переподключения")
         self.frames_since_open += 1
         return frame
+
+    @property
+    def file_fps(self) -> float | None:
+        """Родная частота кадров видеофайла (для показа с обычной скоростью).
+        Для камеры и сетевого потока - None: кадры и так приходят в реальном времени."""
+        if not self.is_file or self.cap is None:
+            return None
+        fps = self.cap.get(cv2.CAP_PROP_FPS)
+        return fps if fps > 0 else None
 
     @property
     def position_sec(self) -> float | None:

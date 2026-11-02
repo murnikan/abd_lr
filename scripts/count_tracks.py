@@ -4,13 +4,15 @@ ByteTrack против BoT-SORT с ReID.
 Запуск из корня проекта:
     python -m scripts.count_tracks                          (видео из video.source)
     python -m scripts.count_tracks data/videos/street_washing.mp4 data/videos/worker-zone-detection.mp4
+    python -m scripts.count_tracks --step=1 data/videos/street.mp4   (шаг кадров вместо video.frame_step)
 
 Каждый вариант прогоняет видео целиком без окна, с нуля (новый трекер).
 Чем меньше уникальных ID и обрывков при том же числе людей в ролике, тем реже
 трекер теряет объект. Номера треков считаются после гистерезиса (только показанные
 треки, по порядку). Для BoT-SORT нужна модель models/yolo26n-cls.pt:
 python -m scripts.download_model. Покрытие - доля кадров, на которых трек был виден, за
-время его жизни (100 % - рамка ни разу не пропадала). Результат - docs/tracking_tests.md
+время его жизни (100 % - рамка ни разу не пропадала). Результат - docs/tracking_tests.md,
+при шаге кадров больше 1 - docs/tracking_tests_step<шаг>.md
 """
 from __future__ import annotations
 
@@ -51,10 +53,10 @@ def make_tracker_yaml(base_file: str, changes: dict, index: int) -> str:
     return str(path)
 
 
-def run_variant(video, config: dict, keep, tracker: str, use_appearance: bool) -> dict:
+def run_variant(video, config: dict, keep, tracker: str, use_appearance: bool, step: int = 1) -> dict:
     inf = config["inference"]
     # параметры гистограммы - из tracking.appearance, включается только в своём варианте
-    appearance = (make_appearance({**config["tracking"]["appearance"], "enabled": True})
+    appearance = (make_appearance({**config["tracking"]["appearance"], "enabled": True}, step)
                   if use_appearance else None)
     detector = Detector(inf["model"], confidence=float(inf["confidence_threshold"]),
                         iou=float(inf["iou_threshold"]), image_size=int(inf["image_size"]),
@@ -68,6 +70,8 @@ def run_variant(video, config: dict, keep, tracker: str, use_appearance: bool) -
     frames = person_frames = vehicle_frames = 0
     total_ms = 0.0
     while True:
+        for _ in range(step - 1):           # пропуск кадров, как video.frame_step в конвейере
+            cap.grab()
         ok, frame = cap.read()
         if not ok:
             break
@@ -106,10 +110,15 @@ def run_variant(video, config: dict, keep, tracker: str, use_appearance: bool) -
 
 def main() -> None:
     config = load_config()
-    videos = sys.argv[1:] or [config["video"]["source"]]
+    args = sys.argv[1:]
+    step = int(config["video"].get("frame_step", 1))
+    if args and args[0].startswith("--step="):
+        step = max(1, int(args.pop(0).split("=")[1]))
+    videos = args or [config["video"]["source"]]
     lines = ["# Испытания tracking: гистерезис, ByteTrack и BoT-SORT с ReID", "",
              f"Модель {config['inference']['model']}, порог {config['inference']['confidence_threshold']}, "
-             f"гистерезис держит подтверждённый трек от {KEEP}, обрывок - трек короче {SHORT_TRACK} кадров.", ""]
+             f"гистерезис держит подтверждённый трек от {KEEP}, обрывок - трек короче {SHORT_TRACK} кадров.",
+             f"Обрабатывается каждый {step}-й кадр видео; кадры в таблице - обработанные.", ""]
     for video in videos:
         path = PROJECT_ROOT / video
         lines += [f"## {path.name}", "",
@@ -119,14 +128,15 @@ def main() -> None:
         for index, (title, keep, base_file, changes, use_appearance) in enumerate(VARIANTS):
             print(f"{path.name}: {title} ...")
             tracker = make_tracker_yaml(base_file, changes, index)
-            r = run_variant(path, config, keep, tracker, use_appearance)
+            r = run_variant(path, config, keep, tracker, use_appearance, step)
             lines.append(f"| {title} | {r['person_ids']} | {r['vehicle_ids']} | {r['short']} | "
                          f"{r['coverage']:.1f} % | {r['person_frames']}/{r['frames']} | "
                          f"{r['vehicle_frames']}/{r['frames']} | {r['reused']} | {r['ms']:.1f} |")
         lines += ["", f"Реальное число людей в ролике: {REAL_PEOPLE.get(path.name, '___ (посчитать вручную)')}", ""]
 
     text = "\n".join(lines)
-    out = PROJECT_ROOT / "docs" / "tracking_tests.md"
+    # замер на каждом кадре не перезаписывается замером с пропуском кадров
+    out = PROJECT_ROOT / "docs" / ("tracking_tests.md" if step == 1 else f"tracking_tests_step{step}.md")
     out.write_text(text, encoding="utf-8")
     print("\n" + text + f"\n\nСохранено: {out}")
 

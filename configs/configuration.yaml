@@ -8,7 +8,8 @@ video:
   source: "data/videos/street.mp4"
   reconnect_interval: 5
   read_timeout: 10
-  target_fps: 25
+  target_fps: 25          # для камеры и потока; видеофайл идёт со своей частотой кадров
+  frame_step: 2           # каждый 2-й кадр (ноутбук); 1 - каждый кадр, 3 - рамки идущих людей чаще пропадают
 
 inference:
   model: "models/yolo26n.pt"
@@ -27,7 +28,7 @@ tracking:
        enabled: true
        min_similarity: 0.6  # 1 - гистограммы одинаковые, 0 - совсем разные
        max_distance: 1.5    # новый трек не дальше 1.5 высоты рамки от места, где пропал старый
-       max_lost_frames: 50  # сколько кадров помнить пропавший трек (~2.5 с при 20 FPS)
+       max_lost_frames: 50  # сколько кадров видео помнить пропавший трек (~2 с), с учётом frame_step
 
 zones:
   enabled: true

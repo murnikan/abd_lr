@@ -103,10 +103,13 @@ class AppearanceMemory:
             del self.tracks[key]
 
 
-def make_appearance(cfg: dict | None) -> AppearanceMemory | None:
-    """Из раздела tracking.appearance конфига; None - выключено."""
+def make_appearance(cfg: dict | None, frame_step: int = 1) -> AppearanceMemory | None:
+    """Из раздела tracking.appearance конфига; None - выключено.
+    max_lost_frames в конфиге - в кадрах видео. При video.frame_step 3 обработанных
+    кадров втрое меньше, поэтому память делится на шаг: время памяти не меняется.
+    Иначе пропавший трек помнится втрое дольше и его номер забирает другой прохожий."""
     if not cfg or not cfg.get("enabled", False):
         return None
     return AppearanceMemory(min_similarity=float(cfg["min_similarity"]),
                             max_distance=float(cfg["max_distance"]),
-                            max_lost_frames=int(cfg["max_lost_frames"]))
+                            max_lost_frames=max(1, round(int(cfg["max_lost_frames"]) / max(1, frame_step))))

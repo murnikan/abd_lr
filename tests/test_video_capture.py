@@ -16,14 +16,23 @@ class FakeCapture:
     def __init__(self, opened: bool = True, frames: int = 1000):
         self.opened = opened
         self.frames_left = frames
+        self.index = 0              # номер следующего кадра, он же записан в пиксели кадра
 
     def isOpened(self):
         return self.opened
 
+    def grab(self):
+        if self.frames_left > 0:
+            self.frames_left -= 1
+            self.index += 1
+            return True
+        return False
+
     def read(self):
         if self.frames_left > 0:
             self.frames_left -= 1
-            return True, np.zeros((10, 10, 3), dtype=np.uint8)
+            self.index += 1
+            return True, np.full((10, 10, 3), self.index - 1, dtype=np.uint8)
         return False, None
 
     def release(self):
@@ -60,6 +69,26 @@ def test_stream_lost_and_restored(caplog):
     assert "camera_stream_lost" in caplog.text
     assert "camera_stream_restored" in caplog.text
     assert source.is_connected
+
+
+def test_frame_step_returns_every_third_frame():
+    source = FakeSource([FakeCapture(frames=10)], frame_step=3)
+    assert [int(source.read()[0, 0, 0]) for _ in range(3)] == [2, 5, 8]
+
+
+def test_frame_step_survives_stream_end():
+    """Поток оборвался посреди пропуска кадров - переподключение, кадры идут дальше."""
+    source = FakeSource([FakeCapture(frames=4), FakeCapture()], frame_step=3, reconnect_attempts=2)
+    assert int(source.read()[0, 0, 0]) == 2
+    assert source.read() is not None      # 4-й кадр пропущен, 5-го нет -> переподключение
+    assert source.is_connected
+
+
+def test_file_fps_only_for_files():
+    """У потока своей частоты для показа нет - кадры приходят в реальном времени."""
+    source = FakeSource([FakeCapture()])
+    source.read()
+    assert source.file_fps is None
 
 
 def test_source_unavailable_raises():

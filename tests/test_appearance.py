@@ -97,3 +97,6 @@ def test_make_appearance():
     assert make_appearance({"enabled": False}) is None
     m = make_appearance({"enabled": True, "min_similarity": 0.7, "max_distance": 2, "max_lost_frames": 40})
     assert m.min_similarity == 0.7 and m.max_lost_frames == 40
+    # при обработке каждого 3-го кадра память в обработанных кадрах втрое короче
+    cfg = {"enabled": True, "min_similarity": 0.6, "max_distance": 1.5, "max_lost_frames": 50}
+    assert make_appearance(cfg, frame_step=3).max_lost_frames == 17

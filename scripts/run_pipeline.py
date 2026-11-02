@@ -112,13 +112,13 @@ def main() -> None:
         reconnect_attempts=int(config["reliability"]["reconnect_attempts"]),
         read_timeout=float(video_cfg["read_timeout"]),
         on_event=engine.camera_event,   # camera_stream_lost / camera_stream_restored
+        frame_step=int(video_cfg.get("frame_step", 1)),
     )
     logger.info("Запуск: зон %d, tracking %s, СИЗ %s, дым/огонь %s, person_detected %s, события -> %s",
                 len(c.zones), track_cfg["enabled"], c.ppe_detector is not None,
                 c.fs_detector is not None, c.presence is not None, storage.root)
 
     target_fps = float(video_cfg.get("target_fps", 0))
-    frame_interval = 1.0 / target_fps if target_fps > 0 else 0.0
     fps_meter = FPSMeter(window=30)
     watcher = OverridesWatcher()
     banner_text, banner_until, fps = "", 0.0, 0.0
@@ -130,6 +130,11 @@ def main() -> None:
 
     try:
         source.open()
+        # Видеофайл показывается с его родной частотой (12.5 FPS не ускоряется до 25, 60 FPS
+        # не замедляется), камера - не чаще target_fps. При frame_step 3 на обработанный кадр
+        # приходится 3 кадра видео, поэтому пауза между ними втрое длиннее.
+        play_fps = source.file_fps or target_fps
+        frame_interval = source.frame_step / play_fps if play_fps > 0 else 0.0
         cv2.namedWindow(WINDOW_NAME, cv2.WINDOW_NORMAL)   # окно можно менять по размеру
         cv2.resizeWindow(WINDOW_NAME, 1280, 720)           # и оно влезает в экран целиком
         while True:

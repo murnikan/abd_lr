@@ -57,7 +57,8 @@ def build(config: dict) -> Components:
     detector = make_detector(inf_cfg["model"], float(inf_cfg["confidence_threshold"]),
                              inf_cfg, inf_cfg.get("classes"),
                              keep_confidence=None if keep is None else float(keep),
-                             appearance=make_appearance(config["tracking"].get("appearance")))
+                             appearance=make_appearance(config["tracking"].get("appearance"),
+                                                        int(config["video"].get("frame_step", 1))))
     ppe_detector = (make_detector(ppe_cfg["model"], float(ppe_cfg["confidence_threshold"]), inf_cfg)
                     if ppe_cfg["enabled"] else None)
     fs_detector = None
