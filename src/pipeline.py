@@ -1,7 +1,8 @@
 """Сборка компонентов конвейера из конфигурации.
 
-Используется основным конвейером (scripts/run_pipeline.py) и замером
-производительности (scripts/benchmark.py), чтобы они работали одинаково.
+Используется основным конвейером (scripts/run_pipeline.py), проверкой фото
+(scripts/run_photo.py) и замером производительности (scripts/benchmark.py),
+чтобы они работали одинаково.
 """
 from __future__ import annotations
 
@@ -13,7 +14,10 @@ from src.analytics.ppe import PPEMonitor
 from src.analytics.presence import PresenceMonitor
 from src.analytics.zone_monitor import ZoneMonitor
 from src.inference.detector import Detector
+from src.inference.drawing import (draw_detections, draw_fire_smoke, draw_lines, draw_points,
+                                   draw_ppe_items, draw_ppe_status, draw_zones)
 from src.tracking.appearance import make_appearance
+from src.zones.geometry import bottom_center, to_pixels
 from src.zones.zones import Line, Zone, load_lines, load_zones
 
 
@@ -115,3 +119,22 @@ def analyze(c: Components, detections, ppe_items, fs_items, w: int, h: int, now:
     if c.fs_monitor:
         found += c.fs_monitor.update(fs_items, w, h, now, video_time=video_time)
     return found, ppe_statuses
+
+
+def draw(c: Components, frame, detections, ppe_items, fs_items, ppe_statuses,
+         flashing: set[str] | None = None) -> None:
+    """Шаг 3 конвейера: зоны, линии, рамки, СИЗ, дым/огонь на кадре.
+    flashing - линии, которые только что пересекли (подсвечиваются)."""
+    h, w = frame.shape[:2]
+    draw_zones(frame, {z.name: to_pixels(z.polygon, w, h) for z in c.zones}, c.zone_monitor.occupied)
+    if c.line_monitor:
+        draw_lines(frame, {ln.name: tuple(to_pixels(ln.points, w, h)) for ln in c.lines},
+                   c.line_monitor.counts, flashing)
+    draw_detections(frame, detections)
+    draw_points(frame, [bottom_center(d) for d in detections])
+    draw_ppe_items(frame, ppe_items)
+    for index, status in ppe_statuses.items():
+        if status.checked:
+            draw_ppe_status(frame, detections[index], status.helmet, status.vest,
+                            status.helmet_violation or status.vest_violation)
+    draw_fire_smoke(frame, fs_items, c.fire_cls, c.smoke_cls)

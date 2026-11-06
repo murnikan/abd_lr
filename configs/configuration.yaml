@@ -9,7 +9,8 @@ video:
   reconnect_interval: 5
   read_timeout: 10
   target_fps: 25          # для камеры и потока; видеофайл идёт со своей частотой кадров
-  frame_step: 2           # каждый 2-й кадр (ноутбук); 1 - каждый кадр, 3 - рамки идущих людей чаще пропадают
+  loop: true              # видеофайл по кругу; false - один раз (в окне запуска - галочка)
+  frame_step: 2          # каждый 2-й кадр (ноутбук); 1 - каждый кадр, 3 - рамки идущих людей чаще пропадают
 
 inference:
   model: "models/yolo26n.pt"
@@ -70,9 +71,14 @@ spill:
   diff_threshold: 30
   persist_seconds: 2
   min_area: 0.005
+  align: true             # подгонять кадр под фон: камера в роликах чуть плывёт и наезжает
+  edge_threshold: 80      # не искать пятно на резких краях фона (контуры бочек, швы); 0 - везде
+  floor_from: 0.4         # пол - нижние 60 % кадра; 0 - весь кадр
   test_videos:
-    - {path: "data/videos/spill/spill.mp4", expected: "spill"}
-    - {path: "data/videos/spill/wet_floor.mp4", expected: "none"}
+    - {path: "data/videos/spill/oil_spill.mp4", expected: "spill"}    # масло из трубы на пол у бочек (ролик сгенерирован ИИ)
+    - {path: "data/videos/spill/spill_flood.mp4", expected: "spill"}  # вода на плитке с первого кадра, по ней бьёт дождь
+    - {path: "data/videos/spill/puddle.mp4", expected: "spill"}            # лужа с отражением с первого кадра
+    - {path: "data/videos/spill/water_tube.mp4", expected: "spill"}   # лужа с первого кадра, в неё наступают
 
 storage:
   root: "events"

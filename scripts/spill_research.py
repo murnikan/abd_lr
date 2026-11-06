@@ -30,6 +30,8 @@ def main() -> None:
         detector = SpillDetector(
             background_frames=int(cfg["background_frames"]), diff_threshold=int(cfg["diff_threshold"]),
             min_area=float(cfg["min_area"]), persist_frames=int(float(cfg["persist_seconds"]) * fps),
+            align=bool(cfg.get("align", False)), edge_threshold=float(cfg.get("edge_threshold", 0)),
+            floor_from=float(cfg.get("floor_from", 0.0)),
         )
         print(f"Видео {path.name} ...")
         frame_index, max_area, first_hit, best_view = 0, 0.0, None, None

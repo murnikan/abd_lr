@@ -3,38 +3,31 @@
 -> Event Engine (event.json + snapshot) -> журналы, статус для API.
 
 Запуск из корня проекта:  python -m scripts.run_pipeline
+    --source data/videos/street.mp4   другой источник вместо video.source
+    --once                            видеофайл один раз, без повтора (иначе - video.loop)
+    --control runtime/control.json    команды окна запуска scripts.gui: пауза, повтор, стоп
 Выход: Esc или q (в английской раскладке), либо закрыть окно.
 """
 from __future__ import annotations
 
+import argparse
 import logging
 import time
 from collections import Counter
 
 import cv2
 
-from src.api.runtime import OverridesWatcher, write_status
-from src.capture.video_capture import VideoSource
+from src.api.runtime import ControlWatcher, OverridesWatcher, write_status
+from src.capture.video_capture import EndOfVideo, VideoSource
 from src.config import load_config
 from src.events.event_engine import EventEngine
 from src.events.storage import EventStorage
 from src.inference.detector import DetectorError
-from src.inference.drawing import (
-    draw_banner,
-    draw_detections,
-    draw_lines,
-    draw_fire_smoke,
-    draw_info,
-    draw_points,
-    draw_ppe_items,
-    draw_ppe_status,
-    draw_zones,
-)
+from src.inference.drawing import draw_banner, draw_info
 from src.logging.setup import setup_logging
 from src.monitoring.fps_meter import FPSMeter
 from src.monitoring.system_monitor import SystemMonitor
-from src.pipeline import Components, analyze, build, detect, make_zone_monitor
-from src.zones.geometry import bottom_center, to_pixels
+from src.pipeline import Components, analyze, build, detect, draw, make_zone_monitor
 from src.zones.zones import Zone
 
 WINDOW_NAME = "Industrial Vision - pipeline"
@@ -88,7 +81,21 @@ def status_dict(state: str, c: Components, source: VideoSource, config: dict, fp
     }
 
 
-def main() -> None:
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Основной конвейер Industrial Vision")
+    parser.add_argument("--source", help="видеофайл, номер камеры или адрес потока вместо video.source")
+    parser.add_argument("--once", action="store_true", help="видеофайл один раз, без повтора")
+    parser.add_argument("--control", help="файл команд окна запуска (пауза, повтор, стоп)")
+    return parser.parse_args(argv)
+
+
+def should_quit(key: int) -> bool:
+    """Esc, q или окно закрыто крестиком."""
+    return (key & 0xFF) in (27, ord("q")) or cv2.getWindowProperty(WINDOW_NAME, cv2.WND_PROP_VISIBLE) < 1
+
+
+def main(argv: list[str] | None = None) -> None:
+    args = parse_args(argv)
     config = load_config()
     setup_logging(config)
     logger = logging.getLogger("vision.app")
@@ -107,13 +114,15 @@ def main() -> None:
     monitor_cfg = config["monitoring"]
     system_monitor = SystemMonitor(float(monitor_cfg["interval_seconds"])) if monitor_cfg["enabled"] else None
     source = VideoSource(
-        source=video_cfg["source"], camera_id=video_cfg.get("camera_id", "cam_01"),
+        source=args.source or video_cfg["source"], camera_id=video_cfg.get("camera_id", "cam_01"),
         reconnect_interval=float(video_cfg["reconnect_interval"]),
         reconnect_attempts=int(config["reliability"]["reconnect_attempts"]),
         read_timeout=float(video_cfg["read_timeout"]),
         on_event=engine.camera_event,   # camera_stream_lost / camera_stream_restored
         frame_step=int(video_cfg.get("frame_step", 1)),
+        loop=bool(video_cfg.get("loop", True)) and not args.once,
     )
+    control = ControlWatcher(args.control) if args.control else None
     logger.info("Запуск: зон %d, tracking %s, СИЗ %s, дым/огонь %s, person_detected %s, события -> %s",
                 len(c.zones), track_cfg["enabled"], c.ppe_detector is not None,
                 c.fs_detector is not None, c.presence is not None, storage.root)
@@ -137,7 +146,23 @@ def main() -> None:
         frame_interval = source.frame_step / play_fps if play_fps > 0 else 0.0
         cv2.namedWindow(WINDOW_NAME, cv2.WINDOW_NORMAL)   # окно можно менять по размеру
         cv2.resizeWindow(WINDOW_NAME, 1280, 720)           # и оно влезает в экран целиком
+        paused, shown = False, None
         while True:
+            # 0. Команды окна запуска: пауза, повтор видео, стоп
+            command = control.check() if control else None
+            if command:
+                paused = bool(command.get("paused", paused))
+                source.loop = bool(command.get("loop", source.loop))
+                if command.get("stop"):
+                    logger.info("Остановлено из окна запуска")
+                    break
+            if paused:
+                if shown is not None:
+                    cv2.imshow(WINDOW_NAME, draw_banner(shown.copy(), "PAUSE"))
+                if should_quit(cv2.waitKey(50)):
+                    break
+                continue
+
             loop_start = time.perf_counter()
             frame = source.read()
             h, w = frame.shape[:2]
@@ -148,19 +173,9 @@ def main() -> None:
             found, ppe_statuses = analyze(c, detections, ppe_items, fs_items, w, h, now, source.position_sec)
 
             # 3. Отрисовка
-            draw_zones(frame, {z.name: to_pixels(z.polygon, w, h) for z in c.zones}, c.zone_monitor.occupied)
-            if c.line_monitor:
-                draw_lines(frame, {ln.name: tuple(to_pixels(ln.points, w, h)) for ln in c.lines},
-                           c.line_monitor.counts,
-                           c.line_monitor.flashing(now, float(config["events"].get("line_flash_sec", 0.5))))
-            draw_detections(frame, detections)
-            draw_points(frame, [bottom_center(d) for d in detections])
-            draw_ppe_items(frame, ppe_items)
-            for index, status in ppe_statuses.items():
-                if status.checked:
-                    draw_ppe_status(frame, detections[index], status.helmet, status.vest,
-                                    status.helmet_violation or status.vest_violation)
-            draw_fire_smoke(frame, fs_items, c.fire_cls, c.smoke_cls)
+            flashing = (c.line_monitor.flashing(now, float(config["events"].get("line_flash_sec", 0.5)))
+                        if c.line_monitor else None)
+            draw(c, frame, detections, ppe_items, fs_items, ppe_statuses, flashing)
 
             # 4. События: snapshot - кадр с разметкой, на котором событие подтвердилось
             for item in found:
@@ -196,12 +211,14 @@ def main() -> None:
                 draw_banner(frame, banner_text)
 
             cv2.imshow(WINDOW_NAME, frame)
-            key = cv2.waitKey(1) & 0xFF
-            if key in (27, ord("q")) or cv2.getWindowProperty(WINDOW_NAME, cv2.WND_PROP_VISIBLE) < 1:
+            shown = frame
+            if should_quit(cv2.waitKey(1)):
                 break
             elapsed = time.perf_counter() - loop_start
             if elapsed < frame_interval:
                 time.sleep(frame_interval - elapsed)
+    except EndOfVideo:
+        logger.info("Видео закончилось, повтор выключен")
     except (RuntimeError, DetectorError) as exc:
         logger.critical("Работа остановлена: %s", exc)
     except KeyboardInterrupt:

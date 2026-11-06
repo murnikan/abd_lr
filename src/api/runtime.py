@@ -4,6 +4,7 @@
 работает и сохраняет события дальше (T-19). Конвейер пишет status.json,
 API его читает. API пишет overrides.json (новые пороги/зоны), конвейер
 раз в секунду проверяет файл и применяет изменения без перезапуска.
+Окно запуска пишет control.json (пауза, повтор видео, стоп) - так же через файл.
 """
 from __future__ import annotations
 
@@ -46,6 +47,33 @@ def write_overrides(data: dict, runtime_dir: Path = RUNTIME_DIR) -> None:
 
 def read_overrides(runtime_dir: Path = RUNTIME_DIR) -> dict | None:
     return _read_json(runtime_dir / "overrides.json")
+
+
+def write_control(data: dict, path: Path) -> None:
+    """Окно запуска (scripts/gui.py) -> конвейер: {"paused": bool, "loop": bool, "stop": bool}."""
+    current = _read_json(path) or {}
+    current.update(data)
+    _write_json(path, current)
+
+
+class ControlWatcher:
+    """Конвейер: команды окна запуска, только если файл изменился (проверка на каждом кадре)."""
+
+    def __init__(self, path: Path):
+        self.path = Path(path)
+        self.mtime: int | None = None
+
+    def check(self) -> dict | None:
+        try:
+            mtime = self.path.stat().st_mtime_ns
+        except OSError:
+            return None
+        if mtime == self.mtime:
+            return None
+        data = _read_json(self.path)
+        if data is not None:            # недописанный файл прочитаем на следующем кадре
+            self.mtime = mtime
+        return data
 
 
 class OverridesWatcher:

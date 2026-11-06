@@ -33,12 +33,16 @@ def parse_source(source: str | int) -> str | int:
     return str(path)
 
 
+class EndOfVideo(Exception):
+    """Видеофайл закончился, а повтор выключен (loop=False)."""
+
+
 class VideoSource:
     """Источник кадров: видеофайл, USB-камера или RTSP-поток.
 
     При потере потока пишет ошибку в журнал камеры и пытается
     переподключиться reconnect_attempts раз с паузой reconnect_interval.
-    Видеофайл по окончании начинается сначала.
+    Видеофайл по окончании начинается сначала (loop=True) или read() бросает EndOfVideo.
     frame_step > 1 - обрабатывается только каждый frame_step-й кадр (быстрее на слабом железе).
     """
 
@@ -51,8 +55,10 @@ class VideoSource:
         read_timeout: float = 10.0,
         on_event: Callable[[str], None] | None = None,
         frame_step: int = 1,
+        loop: bool = True,
     ):
         self.source = parse_source(source)
+        self.loop = loop    # можно менять на ходу (окно запуска)
         # отдаётся каждый frame_step-й кадр, остальные пропускаются без декодирования
         self.frame_step = max(1, int(frame_step))
         # Вызывается с "camera_stream_lost" / "camera_stream_restored" (для Event Engine)
@@ -154,8 +160,11 @@ class VideoSource:
             self.frames_since_open += 1
             return frame
 
-        # Обычный конец видеофайла - это не ошибка, начинаем сначала
+        # Обычный конец видеофайла - это не ошибка: начинаем сначала или заканчиваем
         if self.is_file and self.frames_since_open > 0 and Path(self.source).is_file():
+            if not self.loop:
+                logger.info("[%s] конец видеофайла, повтор выключен", self.camera_id)
+                raise EndOfVideo(str(self.source))
             logger.info("[%s] конец видеофайла, воспроизведение сначала", self.camera_id)
             if self._try_open():
                 ok, frame = self.cap.read()
