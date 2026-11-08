@@ -4,7 +4,9 @@
 
 | Видео | Ожидается | Макс. площадь пятна | Первое срабатывание, с | Результат |
 |---|---|---|---|---|
-| oil_spill.mp4 | spill | 5.0% | 2.7 | PASS |
+| oil_spill.mp4 | spill | 1.5% | 4.6 | PASS |
 | spill_flood.mp4 | spill | 0.1% | - | FAIL |
-| puddle.mp4 | spill | 1.8% | 5.3 | PASS |
-| water_tube.mp4 | spill | 0.2% | - | FAIL |
+| puddle.mp4 | spill | 0.6% | 6.0 | PASS |
+| water_tube.mp4 | spill | 0.1% | - | FAIL |
+| blue_spill.mp4 | spill | 16.1% | 8.3 | PASS |
+| no_spill.mp4 | none | 0.0% | - | PASS |

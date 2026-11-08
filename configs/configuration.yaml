@@ -79,6 +79,8 @@ spill:
     - {path: "data/videos/spill/spill_flood.mp4", expected: "spill"}  # вода на плитке с первого кадра, по ней бьёт дождь
     - {path: "data/videos/spill/puddle.mp4", expected: "spill"}            # лужа с отражением с первого кадра
     - {path: "data/videos/spill/water_tube.mp4", expected: "spill"}   # лужа с первого кадра, в неё наступают
+    - {path: "data/videos/spill/blue_spill.mp4", expected: "spill"}   # своя запись: чистое дно 3 с, потом синяя жидкость
+    - {path: "data/videos/spill/no_spill.mp4", expected: "none"}      # своя запись: та же сцена, ничего не льют
 
 storage:
   root: "events"
