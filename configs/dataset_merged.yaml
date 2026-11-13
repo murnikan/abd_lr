@@ -1,0 +1,16 @@
+# Создано scripts/prepare_merged_dataset.py - вручную не править.
+path: datasets/merged
+train: images/train
+val: images/val
+test: images/test
+names:
+  0: person
+  1: bicycle
+  2: car
+  3: motorcycle
+  4: bus
+  5: truck
+  6: helmet
+  7: vest
+  8: fire
+  9: smoke

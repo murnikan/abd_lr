@@ -42,7 +42,7 @@ def apply_overrides(c: Components, data: dict, events_cfg: dict) -> None:
         c.detector.confidence = float(thresholds["inference_confidence"])
     if c.ppe_detector and "ppe_confidence" in thresholds:
         c.ppe_detector.confidence = float(thresholds["ppe_confidence"])
-    if c.fs_monitor:
+    if c.fs_monitor and c.fs_detector:
         for name, key in ((c.fire_cls, "fire_confidence"), (c.smoke_cls, "smoke_confidence")):
             if key in thresholds:
                 c.fs_monitor.min_confidence[name] = float(thresholds[key])
@@ -64,7 +64,7 @@ def status_dict(state: str, c: Components, source: VideoSource, config: dict, fp
         "source": str(source.source),
         "fps": round(fps, 1),
         "device": c.detector.device,
-        "models": {"detector": config["inference"]["model"],
+        "models": {"detector": config["inference"].get("merged_model") or config["inference"]["model"],
                    "ppe": config["ppe"]["model"] if c.ppe_detector else None,
                    "fire_smoke": config["fire_smoke"]["model"] if c.fs_detector else None},
         "thresholds": {"inference_confidence": c.detector.confidence,
@@ -124,8 +124,8 @@ def main(argv: list[str] | None = None) -> None:
     )
     control = ControlWatcher(args.control) if args.control else None
     logger.info("Запуск: зон %d, tracking %s, СИЗ %s, дым/огонь %s, person_detected %s, события -> %s",
-                len(c.zones), track_cfg["enabled"], c.ppe_detector is not None,
-                c.fs_detector is not None, c.presence is not None, storage.root)
+                len(c.zones), track_cfg["enabled"], c.ppe_monitor is not None,
+                c.fs_monitor is not None, c.presence is not None, storage.root)
 
     target_fps = float(video_cfg.get("target_fps", 0))
     fps_meter = FPSMeter(window=30)

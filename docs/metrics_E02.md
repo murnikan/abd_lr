@@ -10,7 +10,7 @@
 
 Precision и Recall посчитаны ultralytics в точке порога confidence, где F1 максимален. Сравнение порогов 0.3 / 0.5 / 0.7 выполняется на этапе 5.
 
-Скорость на изображение: preprocess 0.8 мс, inference 3.5 мс, postprocess 0.6 мс
+Скорость на изображение: preprocess 0.6 мс, inference 4.2 мс, postprocess 0.5 мс
 
 ## Вторая оценка: `configs/dataset_ppe2_new.yaml`
 

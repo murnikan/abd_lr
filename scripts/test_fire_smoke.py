@@ -4,6 +4,7 @@
 Список роликов - fire_smoke.test_videos в configs/configuration.yaml.
 Видео прогоняется без окна, кадр за кадром; время считается по номеру кадра
 и FPS файла (п. 12.4). Результат - таблица в docs/fire_smoke_tests.md
+(с inference.merged_model - объединённая модель, отчёт docs/fire_smoke_tests_merged.md)
 """
 from __future__ import annotations
 
@@ -46,7 +47,9 @@ def main() -> None:
     config = load_config()
     fs = config["fire_smoke"]
     fire_cls, smoke_cls = fs["fire_class"].lower(), fs["smoke_class"].lower()
-    detector = Detector(fs["model"],
+    # одна модель вместо трёх (inference.merged_model) - проверяем её, иначе отдельную fire_smoke
+    model = config["inference"].get("merged_model") or fs["model"]
+    detector = Detector(model,
                         confidence=min(float(fs["fire_confidence"]), float(fs["smoke_confidence"])),
                         image_size=int(config["inference"]["image_size"]),
                         device=str(config["inference"]["device"]))
@@ -86,13 +89,15 @@ def main() -> None:
 
     report = (
         "# Испытания дыма и огня\n\n"
-        f"Модель: `{fs['model']}`, пороги: fire {fs['fire_confidence']}, smoke {fs['smoke_confidence']}, "
+        f"Модель: `{model}`, пороги: fire {fs['fire_confidence']}, smoke {fs['smoke_confidence']}, "
         f"min_area {fs['min_area']}, подтверждение {fs['confirmation_n']} из {fs['confirmation_m']} кадров.\n"
         "Задержка = секунда события минус секунда, с которой признак хорошо виден (visible_from). "
         "Hard negative (expected none) проходит, если событий нет.\n\n"
         + "\n".join(rows) + "\n"
     )
-    out = PROJECT_ROOT / "docs" / "fire_smoke_tests.md"
+    # у объединённой модели свой отчёт, чтобы не затереть результаты отдельной
+    suffix = "_merged" if config["inference"].get("merged_model") else ""
+    out = PROJECT_ROOT / "docs" / f"fire_smoke_tests{suffix}.md"
     out.write_text(report, encoding="utf-8")
     print("\n" + report)
     print(f"Сохранено в {out}")

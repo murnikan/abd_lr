@@ -60,3 +60,53 @@ thresholds:
   class_name: "person"                # имя класса одинаковое в COCO и в нашем наборе
   values: [0.30, 0.40, 0.50, 0.70]
   iou: 0.5                            # рамка считается найденной при IoU >= 0.5
+
+# scripts/prepare_merged_dataset.py: одна модель вместо трёх (люди и транспорт, СИЗ, огонь и дым)
+prepare_merged:
+  output_dir: "datasets/merged"
+  seed: 42
+  image_size: 640                     # для моделей-учителей при авторазметке
+  # порядок = номера классов новой модели
+  names: [person, bicycle, car, motorcycle, bus, truck, helmet, vest, fire, smoke]
+  # gt - какие классы источника берутся из его ручной разметки (номер в источнике -> имя);
+  # остальные классы размечают модели-учители. count - сколько снимков взять (0 - не брать).
+  sources:
+    - name: ppe
+      gt: {0: helmet, 1: vest}
+      train: {images: "datasets/ppe2/images/train", count: 6000}
+      val: {images: "datasets/ppe2/images/val", count: 1000}
+      test: {images: "datasets/ppe2/images/test", count: 1215}   # тот же test SH17, что у E01/E02
+    - name: fire
+      gt: {0: fire, 1: smoke}         # набор с Hugging Face (jojomoi-meme/fog_fire_detection), распакован в datasets/
+      train: {images: "datasets/train/images", count: 4000}
+      val: {images: "datasets/valid/images", count: 800}
+      test: {images: "datasets/test/images", count: 800}
+    - name: coco
+      gt: {}                          # COCO val2017 без разметки - всё размечают учители
+      train: {images: "datasets/raw/coco/val2017", count: 4000}
+      val: {images: "datasets/raw/coco/val2017", count: 1000}    # те же 5000 фото делятся без пересечения
+  # модели-учители: класс -> минимальная уверенность для авторазметки
+  teachers:
+    - {model: "models/yolo26n.pt", conf: {person: 0.4, bicycle: 0.4, car: 0.4, motorcycle: 0.4, bus: 0.4, truck: 0.4}}
+    - {model: "models/ppe_E02.pt", conf: {helmet: 0.4, vest: 0.4}}
+    - {model: "models/fire_smoke.pt", conf: {fire: 0.5, smoke: 0.4}}
+
+# python -m scripts.train merged
+# M01 (40 эпох, patience 10) остановился на 11-й: лучшей считалась 1-я эпоха. На ней люди и транспорт
+# почти копируют учителя yolo26n, а каска, жилет и огонь ещё не выучены; после разгона скорости
+# обучения (warmup) mAP просел и к 11-й только догонял. M02 продолжает с весов M01 (11 эпох),
+# без разгона и без ранней остановки.
+train_merged:
+  experiment: "M02"
+  base_model: "runs/merged/M01/weights/last.pt"
+  data: "configs/dataset_merged.yaml" # создаётся scripts/prepare_merged_dataset.py
+  weights_name: "merged_M02.pt"       # лучшие веса -> models/merged_M02.pt
+  epochs: 30
+  image_size: 640
+  batch: 16
+  workers: 4
+  patience: 0                         # 0 - без ранней остановки, все 30 эпох
+  warmup_epochs: 0                    # веса уже обучены, разгон скорости обучения не нужен
+  device: "auto"
+  project: "runs/merged"
+  eval_dir: "datasets/merged_eval"    # scripts.evaluate_merged: test-снимки с ручной разметкой для сравнения

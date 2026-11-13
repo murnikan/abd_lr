@@ -2,6 +2,7 @@
 
 Запуск из корня проекта:  python -m scripts.train
 Параметры - в разделе train файла configs/training.yaml.
+Одна модель вместо трёх:  python -m scripts.train merged  (раздел train_merged)
 Результат: графики и веса в runs/ppe/<experiment>/, лучшие веса копируются
 в models/ppe_<experiment>.pt
 """
@@ -18,13 +19,13 @@ from src.config import PROJECT_ROOT
 from src.inference.detector import resolve_device, resolve_model_path
 
 
-def load_train_config() -> dict:
+def load_train_config(section: str = "train") -> dict:
     with (PROJECT_ROOT / "configs" / "training.yaml").open(encoding="utf-8") as f:
-        return yaml.safe_load(f)["train"]
+        return yaml.safe_load(f)[section]
 
 
 def main() -> None:
-    cfg = load_train_config()
+    cfg = load_train_config("train_merged" if sys.argv[1:] == ["merged"] else "train")
     experiment = str(cfg["experiment"])
     base_model = resolve_model_path(cfg["base_model"])
     data_yaml = PROJECT_ROOT / cfg["data"]
@@ -51,6 +52,7 @@ def main() -> None:
         batch=int(cfg["batch"]),
         workers=int(cfg["workers"]),
         patience=int(cfg["patience"]),
+        warmup_epochs=float(cfg.get("warmup_epochs", 3.0)),   # 3.0 - как по умолчанию в ultralytics
         device=device,
         project=str(project_dir),
         name=experiment,
@@ -60,7 +62,7 @@ def main() -> None:
 
     save_dir = Path(model.trainer.save_dir)
     best = save_dir / "weights" / "best.pt"
-    target = PROJECT_ROOT / "models" / f"ppe_{experiment}.pt"
+    target = PROJECT_ROOT / "models" / cfg.get("weights_name", f"ppe_{experiment}.pt")
     shutil.copy2(best, target)
     print(f"\nГотово. Графики: {save_dir}")
     print(f"Лучшие веса скопированы в {target}")

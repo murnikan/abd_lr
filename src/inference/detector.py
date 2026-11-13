@@ -55,8 +55,13 @@ class Detector:
         classes: list[int] | None = None,
         keep_confidence: float | None = None,
         appearance: AppearanceMemory | None = None,
+        side_confidence: dict[str, float] | None = None,
     ):
         self.model_path = resolve_model_path(model_path)
+        # одна модель вместо трёх: классы из side_confidence (каска, жилет, огонь, дым)
+        # не идут в tracking, а откладываются в self.side - со своим порогом для каждого класса
+        self.side_confidence = {k.lower(): float(v) for k, v in (side_confidence or {}).items()}
+        self.side: list[Detection] = []
         self.confidence = confidence
         # гистерезис для tracking: подтверждённый трек держится на рамках от keep_confidence;
         # appearance (возврат номера по гистограмме) работает только вместе с гистерезисом
@@ -85,6 +90,9 @@ class Detector:
             ) from exc
 
         self.names: dict[int, str] = self.model.names
+        if self.side_confidence:
+            # срабатывает после модели, но до трекера (трекер подключается позже, при первом track)
+            self.model.add_callback("on_predict_postprocess_end", self._split_side)
         # время стадий последнего кадра от ultralytics: preprocess / inference / postprocess, мс
         self.last_speed: dict[str, float] = {}
         unknown = [c for c in (self.classes or []) if c not in self.names]
@@ -118,7 +126,7 @@ class Detector:
         except Exception as exc:
             logger.error("Ошибка инференса: %s", exc)
             raise DetectorError(f"Ошибка инференса: {exc}") from exc
-        return self._to_detections(result)
+        return self._main_only(self._to_detections(result))
 
     def track(self, frame: np.ndarray, tracker: str = "bytetrack.yaml") -> list[Detection]:
         """Детекция + tracking: у каждого объекта появляется track_id,
@@ -130,7 +138,7 @@ class Detector:
         основного порога confidence."""
         args = self._common_args()
         if self.hysteresis is not None:
-            args["conf"] = min(self.keep_confidence, self.confidence)
+            args["conf"] = min([self.keep_confidence, self.confidence, *self.side_confidence.values()])
         try:
             result = self.model.track(frame, persist=True, tracker=resolve_tracker(tracker), **args)[0]
         except Exception as exc:
@@ -138,12 +146,34 @@ class Detector:
             raise DetectorError(f"Ошибка tracking: {exc}") from exc
         detections = self._to_detections(result)
         if self.hysteresis is not None:
-            detections = self.hysteresis.filter(detections, self.confidence, frame)
-        return detections
+            return self.hysteresis.filter(detections, self.confidence, frame)
+        return self._main_only(detections)
+
+    def _main_only(self, detections: list[Detection]) -> list[Detection]:
+        """С побочными классами модель запускается с порогом ниже основного - отсекаем."""
+        if not self.side_confidence:
+            return detections
+        return [d for d in detections if d.confidence >= self.confidence]
+
+    def side_classes(self) -> set[int]:
+        return {i for i, n in self.names.items() if str(n).lower() in self.side_confidence}
+
+    def _split_side(self, predictor) -> None:
+        """Убирает из результата модели «побочные» классы, чтобы их не трогал трекер,
+        и сохраняет их в self.side (с порогом уверенности каждого класса)."""
+        side_ids = self.side_classes()
+        self.side = []
+        for i, result in enumerate(predictor.results):
+            is_side = [int(c) in side_ids for c in result.boxes.cls.tolist()]
+            side = [k for k, flag in enumerate(is_side) if flag]
+            main = [k for k, flag in enumerate(is_side) if not flag]
+            self.side += [d for d in self._to_detections(result[side], keep_speed=True)
+                          if d.confidence >= self.side_confidence[d.class_name.lower()]]
+            predictor.results[i] = result[main]
 
     def _common_args(self) -> dict:
         return {
-            "conf": self.confidence,
+            "conf": min([self.confidence, *self.side_confidence.values()]),
             "iou": self.iou,
             "imgsz": self.image_size,
             "classes": self.classes,
@@ -151,9 +181,10 @@ class Detector:
             "verbose": False,
         }
 
-    def _to_detections(self, result) -> list[Detection]:
+    def _to_detections(self, result, keep_speed: bool = False) -> list[Detection]:
         """Перевод результата ultralytics в наш нейтральный формат Detection."""
-        self.last_speed = dict(getattr(result, "speed", None) or {})
+        if not keep_speed:
+            self.last_speed = dict(getattr(result, "speed", None) or {})
         detections: list[Detection] = []
         for box in result.boxes:
             class_id = int(box.cls.item())

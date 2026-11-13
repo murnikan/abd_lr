@@ -7,7 +7,7 @@
 задержка по стадиям - среднее, P95, максимум.
 Часть 2. Основной детектор в разных форматах: PyTorch GPU, PyTorch CPU,
 ONNX Runtime CPU (если есть models/*.onnx после scripts.export_onnx).
-Результат - docs/benchmark.md
+Результат - docs/benchmark.md (с inference.merged_model - docs/benchmark_merged.md)
 """
 from __future__ import annotations
 
@@ -73,6 +73,10 @@ def bench_pipeline(config: dict, frames: int, warmup: int) -> dict[str, list[flo
             detections, p = detector_time(c.detector, lambda: c.detector.predict(frame))
         parts.append(p)
         ppe_items, fs_items = [], []
+        if c.merged:     # одна модель: СИЗ и огонь/дым уже найдены тем же вызовом
+            side = c.detector.side
+            ppe_items = [d for d in side if d.class_name.lower() in c.ppe_classes]
+            fs_items = [d for d in side if d.class_name.lower() in (c.fire_cls, c.smoke_cls)]
         if c.ppe_detector:
             ppe_items, p = detector_time(c.ppe_detector, lambda: c.ppe_detector.predict(frame))
             parts.append(p)
@@ -137,7 +141,8 @@ def main() -> None:
     total_mean = stats(times["total"])[0]
 
     print("Часть 2: форматы основного детектора ...")
-    pt = resolve_model_path(config["inference"]["model"])
+    merged = config["inference"].get("merged_model")     # одна модель вместо трёх
+    pt = resolve_model_path(merged or config["inference"]["model"])
     variants = []
     if torch.cuda.is_available():
         variants.append(("PyTorch (.pt)", pt, "cuda:0", f"GPU {gpu}, FP32"))
@@ -160,7 +165,9 @@ def main() -> None:
         f"RAM {psutil.virtual_memory().total / 1024 ** 3:.0f} ГБ. "
         f"torch {torch.__version__}, OpenCV {cv2.__version__}.\n\n"
         "## Полный конвейер по стадиям\n\n"
-        f"Модели: детектор + PPE + дым/огонь, tracking, аналитика и сохранение событий; без вывода окна.\n\n"
+        + (f"Одна модель `{merged}` (люди, транспорт, СИЗ, дым/огонь)" if merged
+           else "Модели: детектор + PPE + дым/огонь")
+        + ", tracking, аналитика и сохранение событий; без вывода окна.\n\n"
         + "\n".join(rows1)
         + f"\n\nEnd-to-end: **{1000 / total_mean:.1f} FPS** (среднее время кадра {total_mean:.1f} мс).\n\n"
         "## Основной детектор: исходный формат и ONNX\n\n"
@@ -168,7 +175,8 @@ def main() -> None:
         + "\n\nTensorRT не использовался: на Windows без отдельной установки TensorRT SDK он недоступен. "
           "ONNX Runtime запускался на CPU (пакет onnxruntime).\n"
     )
-    out = PROJECT_ROOT / "docs" / "benchmark.md"
+    # у объединённой модели свой отчёт, чтобы не затереть замер трёх моделей
+    out = PROJECT_ROOT / "docs" / ("benchmark_merged.md" if merged else "benchmark.md")
     out.write_text(report, encoding="utf-8")
     print("\n" + report)
     print(f"Сохранено в {out}")
