@@ -14,7 +14,7 @@ video:
 
 inference:
   model: "models/yolo26n.pt"
-  merged_model: "models/merged_M02.pt"   # одна модель вместо трёх; пусто "" - три отдельные модели
+  merged_model: "models/merged_M03.pt"   # одна модель вместо трёх; пусто "" - три отдельные модели
   device: "auto"
   confidence_threshold: 0.4
   iou_threshold: 0.45
@@ -67,7 +67,14 @@ fire_smoke:
     - {path: "data/videos/fire_smoke/welding.mp4", expected: "none"}
 
 spill:
-  enabled: false
+  enabled: true
+  # model - класс spill одной модели (нужен inference.merged_model с этим классом, M03+), идёт в конвейер;
+  # background - исследовательский «фон минус кадр», только scripts.spill_research
+  method: "model"
+  class_name: "spill"
+  confidence: 0.4
+  confirmation_n: 15      # признак в 15 из последних 25 кадров, как у дыма и огня
+  confirmation_m: 25
   background_frames: 25
   diff_threshold: 30
   persist_seconds: 2
@@ -82,6 +89,7 @@ spill:
     - {path: "data/videos/spill/water_tube.mp4", expected: "spill"}   # лужа с первого кадра, в неё наступают
     - {path: "data/videos/spill/blue_spill.mp4", expected: "spill"}   # своя запись: чистое дно 3 с, потом синяя жидкость
     - {path: "data/videos/spill/no_spill.mp4", expected: "none"}      # своя запись: та же сцена, ничего не льют
+    - {path: "data/videos/spill/dataset_demo.mp4", expected: "spill"} # демо: 114 test-снимков набора spill по 1 с (не видео)
 
 storage:
   root: "events"

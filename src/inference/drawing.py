@@ -124,14 +124,16 @@ def draw_ppe_items(frame: np.ndarray, items: list[Detection]) -> np.ndarray:
 
 
 def draw_fire_smoke(frame: np.ndarray, detections: list[Detection],
-                    fire_class: str, smoke_class: str) -> np.ndarray:
-    """Огонь - красные рамки, дым - серые."""
+                    fire_class: str, smoke_class: str, spill_class: str = "spill") -> np.ndarray:
+    """Огонь - красные рамки, дым - серые, разлив - голубые."""
     for det in detections:
         name = det.class_name.lower()
         if name == fire_class:
             color = (0, 0, 255)
         elif name == smoke_class:
             color = (180, 180, 180)
+        elif name == spill_class:
+            color = (255, 200, 0)
         else:
             continue
         cv2.rectangle(frame, (det.x1, det.y1), (det.x2, det.y2), color, 2)

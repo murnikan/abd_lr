@@ -26,7 +26,7 @@ from src.config import PROJECT_ROOT, load_config
 from src.events.event_engine import EventEngine
 from src.events.storage import EventStorage
 from src.inference.detector import Detector, resolve_model_path
-from src.pipeline import analyze, build
+from src.pipeline import analyze, build, side_items
 
 STAGES = ["capture", "preprocess", "inference", "postprocess", "events", "total"]
 STAGE_NAMES = {"capture": "Capture (чтение кадра)", "preprocess": "Preprocessing",
@@ -73,10 +73,8 @@ def bench_pipeline(config: dict, frames: int, warmup: int) -> dict[str, list[flo
             detections, p = detector_time(c.detector, lambda: c.detector.predict(frame))
         parts.append(p)
         ppe_items, fs_items = [], []
-        if c.merged:     # одна модель: СИЗ и огонь/дым уже найдены тем же вызовом
-            side = c.detector.side
-            ppe_items = [d for d in side if d.class_name.lower() in c.ppe_classes]
-            fs_items = [d for d in side if d.class_name.lower() in (c.fire_cls, c.smoke_cls)]
+        if c.merged:     # одна модель: СИЗ, огонь/дым и разлив уже найдены тем же вызовом
+            ppe_items, fs_items = side_items(c)
         if c.ppe_detector:
             ppe_items, p = detector_time(c.ppe_detector, lambda: c.ppe_detector.predict(frame))
             parts.append(p)

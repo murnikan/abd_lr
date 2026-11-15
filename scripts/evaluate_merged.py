@@ -1,7 +1,8 @@
 """Сравнение одной модели (merged) со старыми отдельными моделями на test.
 
 Запуск из корня проекта:  python -m scripts.evaluate_merged
-Параметры - разделы prepare_merged и train_merged в configs/training.yaml.
+Параметры - раздел train_merged в configs/training.yaml и раздел набора из его поля
+prepare (по умолчанию prepare_merged).
 
 Берутся те же test-снимки, что попали в datasets/merged (SH17 для каски и жилета,
 пожары для огня и дыма), и только ручная разметка - без авторазметки учителей.
@@ -29,12 +30,13 @@ from src.config import PROJECT_ROOT
 from src.inference.detector import resolve_device, resolve_model_path
 
 
-def old_model_for(gt_names: set[str], teachers: list[dict]) -> str:
-    """Старая модель источника - учитель, который размечал те же классы."""
+def old_model_for(gt_names: set[str], teachers: list[dict]) -> str | None:
+    """Старая модель источника - учитель, который размечал те же классы.
+    None - такой модели нет (новый класс, например spill): сравнивать не с чем."""
     for t in teachers:
         if gt_names <= set(t["conf"]):
             return t["model"]
-    sys.exit(f"Нет модели-учителя с классами {sorted(gt_names)}")
+    return None
 
 
 def build_eval_set(folder: Path, images: list[Path], gt: dict[int, str], names: list[str]) -> Path:
@@ -69,8 +71,8 @@ def per_class(model: YOLO, data: Path, cfg: dict, run_name: str) -> tuple[dict[s
 
 
 def main() -> None:
-    prep = load_merged_config()
     cfg = load_train_config("train_merged")
+    prep = load_merged_config(str(cfg.get("prepare", "prepare_merged")))
     experiment = str(cfg["experiment"])
     names: list[str] = list(prep["names"])
     weights = PROJECT_ROOT / "models" / str(cfg.get("weights_name", f"merged_{experiment}.pt"))
@@ -88,19 +90,23 @@ def main() -> None:
         if not gt or not images:
             continue
         old_path = old_model_for(set(gt.values()), prep["teachers"])
-        old = YOLO(str(resolve_model_path(old_path)))
-        old_names = [str(old.names[i]).lower() for i in range(len(old.names))]
-        print(f"{source['name']}: {len(images)} снимков, {Path(old_path).name} против {weights.name}")
+        print(f"{source['name']}: {len(images)} снимков, "
+              f"{Path(old_path).name if old_path else 'старой модели нет'} против {weights.name}")
 
         new_data = build_eval_set(eval_dir / source["name"] / "merged", images, gt, names)
-        old_data = build_eval_set(eval_dir / source["name"] / "old", images, gt, old_names)
         new_res, new_speed = per_class(merged, new_data, cfg, f"{experiment}_eval_{source['name']}")
-        old_res, old_speed = per_class(old, old_data, cfg, f"{experiment}_eval_{source['name']}_old")
-        speeds.append((Path(old_path).name, old_speed))
+        compared = [(weights.name, new_res)]
+        if old_path:
+            old = YOLO(str(resolve_model_path(old_path)))
+            old_names = [str(old.names[i]).lower() for i in range(len(old.names))]
+            old_data = build_eval_set(eval_dir / source["name"] / "old", images, gt, old_names)
+            old_res, old_speed = per_class(old, old_data, cfg, f"{experiment}_eval_{source['name']}_old")
+            speeds.append((Path(old_path).name, old_speed))
+            compared.insert(0, (Path(old_path).name, old_res))
         speeds.append((f"{weights.name} на {source['name']}", new_speed))
 
         for cls in gt.values():
-            for label, res in ((Path(old_path).name, old_res), (weights.name, new_res)):
+            for label, res in compared:
                 if cls in res:
                     p, r, f1, ap50, ap = res[cls]
                     rows.append(f"| {source['name']} | {cls} | {label} | {p:.3f} | {r:.3f} | {f1:.3f} | "

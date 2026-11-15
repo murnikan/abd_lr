@@ -93,3 +93,33 @@ def test_build_eval_set_two_numberings(tmp_path):
     assert (tmp_path / "new" / "labels" / "test" / "a.txt").read_text(encoding="utf-8").split()[0] == "7"
     assert (tmp_path / "old" / "labels" / "test" / "a.txt").read_text(encoding="utf-8").split()[0] == "1"
     assert (tmp_path / "new" / "images" / "test" / "a.jpg").is_file()
+
+
+def test_group_split_keeps_copies_together(tmp_path, monkeypatch):
+    """Копии одного фото (Roboflow: <имя>_jpg.rf.<хеш>) попадают только в одну часть."""
+    from scripts.prepare_merged_dataset import group_key
+    assert group_key(Path("a_jpg.rf.0fe9.jpg")) == "a_jpg"
+    for folder in ("train", "test"):
+        (tmp_path / folder).mkdir()
+    for i in range(20):
+        for h in ("aa", "bb", "cc"):
+            (tmp_path / ("train" if i % 2 else "test") / f"p{i}_jpg.rf.{h}.jpg").write_bytes(b"x")
+    monkeypatch.setattr("scripts.prepare_merged_dataset.PROJECT_ROOT", tmp_path)
+    source = {"name": "spill", "groups": {"folders": ["train", "test"],
+                                          "fractions": {"train": 0.8, "val": 0.1, "test": 0.1},
+                                          "max_per_group": {"train": 2, "val": 1, "test": 1}}}
+    picked = pick_images(source, seed=1)
+    assert [len(picked[s]) for s in ("train", "val", "test")] == [32, 2, 2]
+    keys = {s: {group_key(p) for p in picked[s]} for s in picked}
+    assert not keys["train"] & keys["test"] and not keys["train"] & keys["val"]
+
+
+def test_spill_by_model_needs_merged_model():
+    from src.config import load_config
+    from src.inference.detector import DetectorError
+    from src.pipeline import build
+    config = load_config()
+    config["inference"]["merged_model"] = ""
+    config["spill"].update(enabled=True, method="model")
+    with pytest.raises(DetectorError):
+        build(config)

@@ -13,7 +13,7 @@ from src.analytics.line_monitor import LineMonitor
 from src.analytics.ppe import PPEMonitor
 from src.analytics.presence import PresenceMonitor
 from src.analytics.zone_monitor import ZoneMonitor
-from src.inference.detector import Detector
+from src.inference.detector import Detector, DetectorError
 from src.inference.drawing import (draw_detections, draw_fire_smoke, draw_lines, draw_points,
                                    draw_ppe_items, draw_ppe_status, draw_zones)
 from src.tracking.appearance import make_appearance
@@ -37,6 +37,8 @@ class Components:
     line_monitor: LineMonitor | None = None
     merged: bool = False            # одна модель на всё: СИЗ и огонь/дым берутся из detector.side
     ppe_classes: tuple[str, ...] = ()
+    spill_monitor: FireSmokeMonitor | None = None   # разлив из класса объединённой модели
+    spill_cls: str = "spill"
 
 
 def make_detector(model: str, confidence: float, inf_cfg: dict, classes=None,
@@ -63,6 +65,14 @@ def build(config: dict) -> Components:
     keep = config["tracking"].get("keep_confidence")   # гистерезис tracking, None - выключен
     merged_model = inf_cfg.get("merged_model")          # одна модель вместо трёх, пусто - три модели
     ppe_classes = (ppe_cfg["helmet_class"].lower(), ppe_cfg["vest_class"].lower())
+    spill_cfg = config.get("spill", {})
+    spill_cls = str(spill_cfg.get("class_name", "spill")).lower()
+    # разлив моделью: только с объединённой моделью; method "background" - отдельный
+    # исследовательский алгоритм (scripts.spill_research), в конвейер не входит
+    spill_by_model = bool(spill_cfg.get("enabled")) and spill_cfg.get("method") == "model"
+    if spill_by_model and not merged_model:
+        raise DetectorError("spill.method: model работает только с одной моделью: "
+                            "задайте inference.merged_model в configs/configuration.yaml")
     side = {}
     if merged_model:
         if ppe_cfg["enabled"]:
@@ -70,6 +80,8 @@ def build(config: dict) -> Components:
         if fs_cfg["enabled"]:
             side.update({fire_cls: float(fs_cfg["fire_confidence"]),
                          smoke_cls: float(fs_cfg["smoke_confidence"])})
+        if spill_by_model:
+            side[spill_cls] = float(spill_cfg["confidence"])
     detector = make_detector(merged_model or inf_cfg["model"], float(inf_cfg["confidence_threshold"]),
                              inf_cfg, None if merged_model else inf_cfg.get("classes"),
                              keep_confidence=None if keep is None else float(keep),
@@ -105,22 +117,37 @@ def build(config: dict) -> Components:
         min_confidence={fire_cls: float(fs_cfg["fire_confidence"]), smoke_cls: float(fs_cfg["smoke_confidence"])},
         min_area=float(fs_cfg["min_area"]),
     ) if fs_cfg["enabled"] else None
+    # подтверждение разлива - то же, что у дыма и огня: N из M кадров и cooldown
+    spill_monitor = FireSmokeMonitor(
+        classes={spill_cls: "spill_detected"},
+        n=int(spill_cfg.get("confirmation_n", 15)), m=int(spill_cfg.get("confirmation_m", 25)),
+        cooldown_sec=cooldown, min_confidence={spill_cls: float(spill_cfg.get("confidence", 0.0))},
+        min_area=float(spill_cfg.get("min_area", 0.0)),
+    ) if spill_by_model else None
 
     return Components(detector, ppe_detector, fs_detector, zones, make_zone_monitor(zones, events_cfg),
                       presence, ppe_monitor, fs_monitor, fire_cls, smoke_cls,
                       lines=lines, line_monitor=line_monitor, merged=bool(merged_model),
-                      ppe_classes=ppe_classes)
+                      ppe_classes=ppe_classes, spill_monitor=spill_monitor, spill_cls=spill_cls)
+
+
+def side_items(c: Components) -> tuple[list, list]:
+    """Объединённая модель: СИЗ и «огонь, дым, разлив» из detector.side последнего кадра."""
+    side = c.detector.side
+    ppe_items = [d for d in side if d.class_name.lower() in c.ppe_classes] if c.ppe_monitor else []
+    wanted = set()
+    if c.fs_monitor:
+        wanted |= {c.fire_cls, c.smoke_cls}
+    if c.spill_monitor:
+        wanted.add(c.spill_cls)
+    return ppe_items, [d for d in side if d.class_name.lower() in wanted]
 
 
 def detect(c: Components, frame, tracking: bool, tracker: str):
     """Шаг 1 конвейера: все модели на одном кадре."""
     detections = c.detector.track(frame, tracker=tracker) if tracking else c.detector.predict(frame)
-    if c.merged:
-        side = c.detector.side
-        ppe_items = [d for d in side if d.class_name.lower() in c.ppe_classes] if c.ppe_monitor else []
-        fs_items = ([d for d in side if d.class_name.lower() in (c.fire_cls, c.smoke_cls)]
-                    if c.fs_monitor else [])
-        return detections, ppe_items, fs_items
+    if c.merged:      # fs_items - огонь, дым и разлив
+        return (detections, *side_items(c))
     ppe_items = c.ppe_detector.predict(frame) if c.ppe_detector else []
     fs_items = c.fs_detector.predict(frame) if c.fs_detector else []
     return detections, ppe_items, fs_items
@@ -140,6 +167,8 @@ def analyze(c: Components, detections, ppe_items, fs_items, w: int, h: int, now:
         found += ppe_events
     if c.fs_monitor:
         found += c.fs_monitor.update(fs_items, w, h, now, video_time=video_time)
+    if c.spill_monitor:
+        found += c.spill_monitor.update(fs_items, w, h, now, video_time=video_time)
     return found, ppe_statuses
 
 
@@ -159,4 +188,4 @@ def draw(c: Components, frame, detections, ppe_items, fs_items, ppe_statuses,
         if status.checked:
             draw_ppe_status(frame, detections[index], status.helmet, status.vest,
                             status.helmet_violation or status.vest_violation)
-    draw_fire_smoke(frame, fs_items, c.fire_cls, c.smoke_cls)
+    draw_fire_smoke(frame, fs_items, c.fire_cls, c.smoke_cls, c.spill_cls)

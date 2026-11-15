@@ -1,7 +1,8 @@
 """Набор для одной модели вместо трёх: люди и транспорт, каска и жилет, огонь и дым.
 
-Запуск из корня проекта:  python -m scripts.prepare_merged_dataset
-Параметры - раздел prepare_merged файла configs/training.yaml.
+Запуск из корня проекта:  python -m scripts.prepare_merged_dataset [имя]
+Параметры - раздел prepare_merged файла configs/training.yaml
+(с именем, например merged2, - раздел prepare_merged2).
 
 Беда объединения: в каждом наборе размечено только своё. На фото СИЗ люди есть,
 но рамок «person» на них нет; на фото пожаров нет разметки касок и т. д. Если учить
@@ -19,6 +20,7 @@ from __future__ import annotations
 
 import os
 import random
+import re
 import shutil
 import sys
 from collections import Counter
@@ -34,9 +36,9 @@ SPLITS = ("train", "val", "test")
 BATCH = 32                          # снимков за один вызов учителя
 
 
-def load_merged_config() -> dict:
+def load_merged_config(section: str = "prepare_merged") -> dict:
     with (PROJECT_ROOT / "configs" / "training.yaml").open(encoding="utf-8") as f:
-        return yaml.safe_load(f)["prepare_merged"]
+        return yaml.safe_load(f)[section]
 
 
 def label_path_for(image: Path) -> Path:
@@ -94,6 +96,8 @@ def list_images(folder: Path) -> list[Path]:
 def pick_images(source: dict, seed: int) -> dict[str, list[Path]]:
     """Снимки источника по частям. Если две части берут из одной папки (COCO),
     папка перемешивается один раз и части идут подряд - без пересечения."""
+    if "groups" in source:
+        return pick_groups(source, seed)
     pools: dict[Path, list[Path]] = {}
     used: Counter = Counter()
     picked = {}
@@ -112,6 +116,35 @@ def pick_images(source: dict, seed: int) -> dict[str, list[Path]]:
         start = used[folder]
         picked[split] = pools[folder][start:start + int(spec["count"])]
         used[folder] = start + len(picked[split])
+    return picked
+
+
+def group_key(image: Path) -> str:
+    """Имя исходного фото. Roboflow сохраняет копии одного фото (повороты, искажения)
+    как <имя>_jpg.rf.<хеш>.jpg - у всех копий одно <имя>_jpg."""
+    return re.sub(r"\.rf\.[0-9a-f]+$", "", image.stem)
+
+
+def pick_groups(source: dict, seed: int) -> dict[str, list[Path]]:
+    """Снимки из всех папок источника делятся на части по исходным фото: все копии
+    одного фото попадают только в одну часть (иначе test проверял бы на виденных фото).
+    fractions - доля исходных фото в каждой части, max_per_group - сколько копий брать."""
+    spec = source["groups"]
+    groups: dict[str, list[Path]] = {}
+    for folder in spec["folders"]:
+        path = PROJECT_ROOT / folder
+        if not path.is_dir():
+            sys.exit(f"Нет папки {path} (источник {source['name']})")
+        for image in list_images(path):
+            groups.setdefault(group_key(image), []).append(image)
+    keys = sorted(groups)
+    random.Random(seed).shuffle(keys)
+    picked, start = {}, 0
+    for split in SPLITS:
+        part = keys[start:start + round(float(spec["fractions"].get(split, 0)) * len(keys))]
+        start += len(part)
+        limit = int(spec["max_per_group"].get(split, 1))
+        picked[split] = [image for key in part for image in sorted(groups[key])[:limit]]
     return picked
 
 
@@ -147,7 +180,8 @@ class Teacher:
 
 
 def main() -> None:
-    cfg = load_merged_config()
+    name = sys.argv[1] if len(sys.argv) > 1 else "merged"
+    cfg = load_merged_config(f"prepare_{name}")
     names: list[str] = list(cfg["names"])
     out = PROJECT_ROOT / cfg["output_dir"]
     if out.exists() and any(out.iterdir()):
@@ -186,11 +220,11 @@ def main() -> None:
 
     data_yaml = {"path": cfg["output_dir"], "train": "images/train", "val": "images/val",
                  "test": "images/test", "names": dict(enumerate(names))}
-    with (PROJECT_ROOT / "configs" / "dataset_merged.yaml").open("w", encoding="utf-8") as f:
+    with (PROJECT_ROOT / cfg.get("data_yaml", "configs/dataset_merged.yaml")).open("w", encoding="utf-8") as f:
         f.write("# Создано scripts/prepare_merged_dataset.py - вручную не править.\n")
         yaml.safe_dump(data_yaml, f, allow_unicode=True, sort_keys=False)
 
-    rows = ["# Набор для одной модели (datasets/merged)\n",
+    rows = [f"# Набор для одной модели ({cfg['output_dir']})\n",
             "Свои классы источника - ручная разметка, остальные - авторазметка моделями-учителями.\n",
             "| Источник | " + " | ".join(SPLITS) + " |", "|---|" + "---|" * len(SPLITS)]
     for source in cfg["sources"]:
@@ -198,7 +232,7 @@ def main() -> None:
     rows += ["", "| Класс | " + " | ".join(SPLITS) + " |", "|---|" + "---|" * len(SPLITS)]
     rows += [f"| {n} | " + " | ".join(str(stats[s][n]) for s in SPLITS) + " |" for n in names]
     report = "\n".join(rows) + "\n"
-    (PROJECT_ROOT / "docs" / "dataset_stats_merged.md").write_text(report, encoding="utf-8")
+    (PROJECT_ROOT / cfg.get("stats", "docs/dataset_stats_merged.md")).write_text(report, encoding="utf-8")
     print("\n" + report)
     print("Дальше: python -m scripts.train merged")
 
