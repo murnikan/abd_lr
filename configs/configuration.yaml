@@ -54,7 +54,7 @@ fire_smoke:
   model: "models/fire_smoke.pt"
   fire_class: "fire"
   smoke_class: "smoke"
-  fire_confidence: 0.5
+  fire_confidence: 0.4
   smoke_confidence: 0.4
   min_area: 0.001                   # рамки меньше 0.1 % кадра не учитываются (мелкие блики)
   confirmation_n: 15                # признак в 15 из последних 25 кадров (~1 с при 25 FPS)
