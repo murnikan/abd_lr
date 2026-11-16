@@ -111,6 +111,12 @@ python -m pytest -v
 | `python -m scripts.export_onnx` | Экспорт детектора в ONNX (нужны `onnx`, `onnxslim`, `onnxruntime`) | `models/yolo26n.onnx` |
 | `python -m scripts.benchmark` | Задержка по стадиям (среднее, P95, максимум), сравнение PyTorch GPU/CPU и ONNX | `docs/benchmark.md` |
 
+## Одноплатный компьютер (Orange Pi 5B)
+
+Модели переводятся в формат RKNN и работают на нейроускорителе платы, переобучение не нужно.
+Порядок: экспорт `scripts/export_board.sh` (в WSL), архив `python -m scripts.make_board_bundle`,
+установка на плате `bash scripts/board_setup.sh`. Подробно - [docs/orangepi.md](docs/orangepi.md).
+
 ## Обучение PPE-модели
 
 1. Скачать набор [SH17](https://www.kaggle.com/datasets/mugheesahmad/sh17-dataset-for-ppe-detection)

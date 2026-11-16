@@ -5,6 +5,7 @@ from pathlib import Path
 
 import numpy as np
 import torch
+import yaml
 from ultralytics import YOLO
 
 from src.config import PROJECT_ROOT
@@ -23,6 +24,16 @@ def resolve_model_path(model_path: str | Path) -> Path:
     """Относительный путь из конфига считаем от корня проекта."""
     path = Path(model_path)
     return path if path.is_absolute() else PROJECT_ROOT / path
+
+
+def exported_metadata(model_path: Path) -> dict | None:
+    """Описание экспортированной модели (папка *_rknn_model, *_ncnn_model): файл metadata.yaml,
+    который ultralytics кладёт рядом с моделью. В нём задача (detect/segment) и имена классов.
+    Для обычного файла весов .pt - None."""
+    meta = model_path / "metadata.yaml"
+    if not model_path.is_dir() or not meta.is_file():
+        return None
+    return yaml.safe_load(meta.read_text(encoding="utf-8"))
 
 
 def resolve_device(device: str) -> str:
@@ -73,7 +84,8 @@ class Detector:
         self.classes = list(classes) if classes else None
         self.device = resolve_device(device)
 
-        if not self.model_path.is_file():
+        # модель - файл весов .pt или папка экспортированной модели (RKNN для платы, NCNN для процессора)
+        if not self.model_path.exists():
             logger.error("Файл весов не найден: %s", self.model_path)
             raise DetectorError(
                 f"Файл весов не найден: {self.model_path}. "
@@ -81,15 +93,22 @@ class Detector:
                 f"или исправьте inference.model в configs/configuration.yaml"
             )
 
+        metadata = exported_metadata(self.model_path)
         try:
-            self.model = YOLO(str(self.model_path))
+            # у экспортированной модели задачу (detect/segment) берём из её описания:
+            # по имени папки ultralytics её не угадает
+            self.model = (YOLO(str(self.model_path), task=metadata["task"]) if metadata
+                          else YOLO(str(self.model_path)))
         except Exception as exc:
             logger.error("Не удалось загрузить модель %s: %s", self.model_path, exc)
             raise DetectorError(
                 f"Файл весов повреждён или имеет неверный формат: {self.model_path} ({exc})"
             ) from exc
 
-        self.names: dict[int, str] = self.model.names
+        # имена классов экспортированной модели - тоже из описания: обращение к model.names
+        # лишний раз загрузило бы модель в память платы
+        self.names: dict[int, str] = ({int(k): str(v) for k, v in metadata["names"].items()} if metadata
+                                      else self.model.names)
         if self.side_confidence:
             # срабатывает после модели, но до трекера (трекер подключается позже, при первом track)
             self.model.add_callback("on_predict_postprocess_end", self._split_side)

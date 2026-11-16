@@ -125,7 +125,22 @@ def bench_model(model_path: Path, device: str, config: dict, frames: int, warmup
     memory = (f"{torch.cuda.max_memory_allocated() / 1024 ** 2:.0f} МБ GPU" if device.startswith("cuda")
               else f"{psutil.Process().memory_info().rss / 1024 ** 2:.0f} МБ RAM (процесс)")
     return {"mean": mean, "p95": p95, "max": worst, "fps": 1000 / mean,
-            "size": model_path.stat().st_size / 1024 ** 2, "memory": memory}
+            "size": model_size(model_path) / 1024 ** 2, "memory": memory}
+
+
+def model_size(model_path: Path) -> int:
+    """Размер модели в байтах: файл весов или все файлы папки экспортированной модели."""
+    if model_path.is_dir():
+        return sum(f.stat().st_size for f in model_path.rglob("*") if f.is_file())
+    return model_path.stat().st_size
+
+
+def exported_format(model_path: Path) -> str | None:
+    """Формат экспортированной модели по имени папки: rknn, ncnn. Для файла .pt - None."""
+    for fmt in ("rknn", "ncnn"):
+        if model_path.name.endswith(f"_{fmt}_model"):
+            return fmt
+    return None
 
 
 def main() -> None:
@@ -146,12 +161,21 @@ def main() -> None:
     merged = config["inference"].get("merged_model")     # одна модель вместо трёх
     pt = resolve_model_path(merged or config["inference"]["model"])
     variants = []
-    if torch.cuda.is_available():
-        variants.append(("PyTorch (.pt)", pt, "cuda:0", f"GPU {gpu}, FP32"))
-    variants.append(("PyTorch (.pt)", pt, "cpu", "CPU"))
-    onnx = pt.with_suffix(".onnx")
-    if onnx.is_file():
-        variants.append(("ONNX Runtime (.onnx)", onnx, "cpu", "CPU"))
+    fmt = exported_format(pt)
+    if fmt:
+        # одноплатный компьютер: модель экспортирована (RKNN - нейроускоритель NPU, NCNN - процессор);
+        # для сравнения - исходные веса .pt на процессоре, если они лежат рядом
+        variants.append((f"{fmt.upper()} ({pt.name})", pt, "cpu", "NPU" if fmt == "rknn" else "CPU"))
+        source_pt = pt.with_name(pt.name.replace(f"_{fmt}_model", ".pt"))
+        if source_pt.is_file():
+            variants.append(("PyTorch (.pt)", source_pt, "cpu", "CPU"))
+    else:
+        if torch.cuda.is_available():
+            variants.append(("PyTorch (.pt)", pt, "cuda:0", f"GPU {gpu}, FP32"))
+        variants.append(("PyTorch (.pt)", pt, "cpu", "CPU"))
+        onnx = pt.with_suffix(".onnx")
+        if onnx.is_file():
+            variants.append(("ONNX Runtime (.onnx)", onnx, "cpu", "CPU"))
     rows2 = ["| Формат | Устройство | Размер, МБ | Среднее, мс | P95, мс | Максимум, мс | FPS | Память |",
              "|---|---|---|---|---|---|---|---|"]
     for name, path, device, device_text in variants:
@@ -176,11 +200,14 @@ def main() -> None:
         + f"\n\nEnd-to-end: **{1000 / total_mean:.1f} FPS** (среднее время кадра {total_mean:.1f} мс).\n\n"
         "## Основной детектор: исходный формат и ONNX\n\n"
         + "\n".join(rows2)
-        + "\n\nTensorRT не использовался: на Windows без отдельной установки TensorRT SDK он недоступен. "
-          "ONNX Runtime запускался на CPU (пакет onnxruntime).\n"
+        + ("\n" if fmt else
+           "\n\nTensorRT не использовался: на Windows без отдельной установки TensorRT SDK он недоступен. "
+           "ONNX Runtime запускался на CPU (пакет onnxruntime).\n")
     )
-    # у объединённой модели свой отчёт, чтобы не затереть замер трёх моделей
-    out = PROJECT_ROOT / "docs" / ("benchmark_merged.md" if merged else "benchmark.md")
+    # у объединённой модели свой отчёт, чтобы не затереть замер трёх моделей;
+    # у экспортированной (одноплатный компьютер) - свой, по формату: docs/benchmark_rknn.md
+    out = PROJECT_ROOT / "docs" / (f"benchmark_{fmt}.md" if fmt
+                                    else "benchmark_merged.md" if merged else "benchmark.md")
     out.write_text(report, encoding="utf-8")
     print("\n" + report)
     print(f"Сохранено в {out}")

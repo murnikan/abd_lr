@@ -18,6 +18,11 @@ logs/
 models/*.pt
 models/*.pth
 models/*.onnx
+models/*_rknn_model/
+models/*_ncnn_model/
+
+# правки конфигурации для конкретной машины (одноплатный компьютер)
+configs/local.yaml
 
 # содержимое датасетов и рабочих данных
 datasets/*

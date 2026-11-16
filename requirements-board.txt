@@ -1,0 +1,19 @@
+# Зависимости для одноплатного компьютера на Rockchip (Orange Pi 5B, RK3588S, Ubuntu arm64).
+# Ставятся скриптом scripts/board_setup.sh. На ПК с видеокартой - requirements.txt.
+# torch берётся с PyPI (сборка для процессора ARM), без CUDA.
+ultralytics==8.4.183
+torch
+torchvision
+opencv-python
+lap
+fastapi
+uvicorn
+httpx
+psutil
+PyYAML
+pydantic
+pytest
+# запуск моделей *_rknn_model на нейроускорителе (NPU); версия = версии rknn-toolkit2 при экспорте
+rknn-toolkit-lite2==2.3.2
+# запасной вариант без NPU: модели *_ncnn_model на процессоре
+ncnn
