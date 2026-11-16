@@ -37,8 +37,10 @@ class Components:
     line_monitor: LineMonitor | None = None
     merged: bool = False            # одна модель на всё: СИЗ и огонь/дым берутся из detector.side
     ppe_classes: tuple[str, ...] = ()
-    spill_monitor: FireSmokeMonitor | None = None   # разлив из класса объединённой модели
+    spill_monitor: FireSmokeMonitor | None = None   # подтверждение разлива (N из M кадров)
     spill_cls: str = "spill"
+    spill_detector: Detector | None = None          # method seg: отдельная модель сегментации разлива
+    spill_floor: float = 0.0                        # разлив ищется только ниже этой доли высоты кадра
 
 
 def make_detector(model: str, confidence: float, inf_cfg: dict, classes=None,
@@ -67,9 +69,11 @@ def build(config: dict) -> Components:
     ppe_classes = (ppe_cfg["helmet_class"].lower(), ppe_cfg["vest_class"].lower())
     spill_cfg = config.get("spill", {})
     spill_cls = str(spill_cfg.get("class_name", "spill")).lower()
-    # разлив моделью: только с объединённой моделью; method "background" - отдельный
-    # исследовательский алгоритм (scripts.spill_research), в конвейер не входит
+    # разлив: method "model" - класс объединённой модели; "seg" - отдельная модель сегментации
+    # (spill.model, маски); "background" - исследовательский алгоритм scripts.spill_research,
+    # в конвейер не входит
     spill_by_model = bool(spill_cfg.get("enabled")) and spill_cfg.get("method") == "model"
+    spill_by_seg = bool(spill_cfg.get("enabled")) and spill_cfg.get("method") == "seg"
     if spill_by_model and not merged_model:
         raise DetectorError("spill.method: model работает только с одной моделью: "
                             "задайте inference.merged_model в configs/configuration.yaml")
@@ -90,6 +94,10 @@ def build(config: dict) -> Components:
                              side_confidence=side or None)
     if merged_model:
         detector.require_classes(list(side))
+        if not spill_by_model:
+            # класс spill объединённой модели не используется (разлив другим методом или выключен):
+            # иначе он попал бы в общий поток объектов как обычная рамка
+            detector.classes = [i for i, n in detector.names.items() if str(n).lower() != "spill"]
     ppe_detector = (make_detector(ppe_cfg["model"], float(ppe_cfg["confidence_threshold"]), inf_cfg)
                     if ppe_cfg["enabled"] and not merged_model else None)
     fs_detector = None
@@ -97,6 +105,10 @@ def build(config: dict) -> Components:
         fs_detector = make_detector(fs_cfg["model"], min(float(fs_cfg["fire_confidence"]),
                                                          float(fs_cfg["smoke_confidence"])), inf_cfg)
         fs_detector.require_classes([fire_cls, smoke_cls])
+    spill_detector = None
+    if spill_by_seg:
+        spill_detector = make_detector(spill_cfg["model"], float(spill_cfg["confidence"]), inf_cfg)
+        spill_detector.require_classes([spill_cls])
 
     zones = load_zones(config["zones"]["configuration_file"]) if config["zones"]["enabled"] else []
     lines = load_lines(config["zones"]["configuration_file"]) if config["zones"]["enabled"] else []
@@ -123,12 +135,13 @@ def build(config: dict) -> Components:
         n=int(spill_cfg.get("confirmation_n", 15)), m=int(spill_cfg.get("confirmation_m", 25)),
         cooldown_sec=cooldown, min_confidence={spill_cls: float(spill_cfg.get("confidence", 0.0))},
         min_area=float(spill_cfg.get("min_area", 0.0)),
-    ) if spill_by_model else None
+    ) if spill_by_model or spill_by_seg else None
 
     return Components(detector, ppe_detector, fs_detector, zones, make_zone_monitor(zones, events_cfg),
                       presence, ppe_monitor, fs_monitor, fire_cls, smoke_cls,
                       lines=lines, line_monitor=line_monitor, merged=bool(merged_model),
-                      ppe_classes=ppe_classes, spill_monitor=spill_monitor, spill_cls=spill_cls)
+                      ppe_classes=ppe_classes, spill_monitor=spill_monitor, spill_cls=spill_cls,
+                      spill_detector=spill_detector, spill_floor=float(spill_cfg.get("floor_from", 0.0)))
 
 
 def side_items(c: Components) -> tuple[list, list]:
@@ -143,13 +156,25 @@ def side_items(c: Components) -> tuple[list, list]:
     return ppe_items, [d for d in side if d.class_name.lower() in wanted]
 
 
+def spill_on_floor(items: list, frame_h: int, floor_from: float, spill_cls: str) -> list:
+    """Разлив только на полу: центр рамки ниже floor_from высоты кадра.
+    Так отсекаются ложные «пятна» на потолке и стенах. Остальные классы не трогаются."""
+    return [d for d in items
+            if d.class_name.lower() != spill_cls or (d.y1 + d.y2) / 2 >= floor_from * frame_h]
+
+
 def detect(c: Components, frame, tracking: bool, tracker: str):
     """Шаг 1 конвейера: все модели на одном кадре."""
     detections = c.detector.track(frame, tracker=tracker) if tracking else c.detector.predict(frame)
     if c.merged:      # fs_items - огонь, дым и разлив
-        return (detections, *side_items(c))
-    ppe_items = c.ppe_detector.predict(frame) if c.ppe_detector else []
-    fs_items = c.fs_detector.predict(frame) if c.fs_detector else []
+        ppe_items, fs_items = side_items(c)
+    else:
+        ppe_items = c.ppe_detector.predict(frame) if c.ppe_detector else []
+        fs_items = c.fs_detector.predict(frame) if c.fs_detector else []
+    if c.spill_detector:
+        fs_items = fs_items + c.spill_detector.predict(frame)
+    if c.spill_monitor:
+        fs_items = spill_on_floor(fs_items, frame.shape[0], c.spill_floor, c.spill_cls)
     return detections, ppe_items, fs_items
 
 

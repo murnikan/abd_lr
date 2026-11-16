@@ -125,7 +125,8 @@ def draw_ppe_items(frame: np.ndarray, items: list[Detection]) -> np.ndarray:
 
 def draw_fire_smoke(frame: np.ndarray, detections: list[Detection],
                     fire_class: str, smoke_class: str, spill_class: str = "spill") -> np.ndarray:
-    """Огонь - красные рамки, дым - серые, разлив - голубые."""
+    """Огонь - красные рамки, дым - серые, разлив - голубые.
+    Если у объекта есть маска (модель сегментации) - закрашенный контур вместо рамки."""
     for det in detections:
         name = det.class_name.lower()
         if name == fire_class:
@@ -136,7 +137,14 @@ def draw_fire_smoke(frame: np.ndarray, detections: list[Detection],
             color = (255, 200, 0)
         else:
             continue
-        cv2.rectangle(frame, (det.x1, det.y1), (det.x2, det.y2), color, 2)
+        if det.mask:
+            contour = np.array(det.mask, dtype=np.int32)
+            overlay = frame.copy()
+            cv2.fillPoly(overlay, [contour], color)
+            cv2.addWeighted(overlay, 0.4, frame, 0.6, 0, dst=frame)   # полупрозрачная заливка
+            cv2.polylines(frame, [contour], True, color, 2)
+        else:
+            cv2.rectangle(frame, (det.x1, det.y1), (det.x2, det.y2), color, 2)
         cv2.putText(frame, f"{name} {det.confidence:.2f}", (det.x1 + 2, max(det.y1 - 5, 15)),
                     FONT, 0.6, color, 2, cv2.LINE_AA)
     return frame

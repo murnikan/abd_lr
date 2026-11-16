@@ -81,6 +81,10 @@ def bench_pipeline(config: dict, frames: int, warmup: int) -> dict[str, list[flo
         if c.fs_detector:
             fs_items, p = detector_time(c.fs_detector, lambda: c.fs_detector.predict(frame))
             parts.append(p)
+        if c.spill_detector:     # spill.method seg - отдельная модель сегментации разлива
+            spill_items, p = detector_time(c.spill_detector, lambda: c.spill_detector.predict(frame))
+            fs_items = fs_items + spill_items
+            parts.append(p)
 
         t0 = time.perf_counter()
         found, _ = analyze(c, detections, ppe_items, fs_items, w, h, time.monotonic(), source.position_sec)
@@ -165,6 +169,8 @@ def main() -> None:
         "## Полный конвейер по стадиям\n\n"
         + (f"Одна модель `{merged}` (люди, транспорт, СИЗ, дым/огонь)" if merged
            else "Модели: детектор + PPE + дым/огонь")
+        + (f" + разлив `{config['spill']['model']}` (сегментация)"
+           if config["spill"].get("enabled") and config["spill"].get("method") == "seg" else "")
         + ", tracking, аналитика и сохранение событий; без вывода окна.\n\n"
         + "\n".join(rows1)
         + f"\n\nEnd-to-end: **{1000 / total_mean:.1f} FPS** (среднее время кадра {total_mean:.1f} мс).\n\n"

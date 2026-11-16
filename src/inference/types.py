@@ -15,6 +15,7 @@ class Detection:
     x2: int
     y2: int
     track_id: int | None = None  # номер объекта от трекера (None, если tracking выключен)
+    mask: list[list[int]] | None = None  # контур маски [[x, y], ...] в пикселях - у моделей сегментации
 
     def to_dict(self) -> dict:
         return asdict(self)

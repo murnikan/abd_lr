@@ -1,9 +1,12 @@
-"""Испытания разлива моделью (класс spill одной модели) на тестовых видео.
+"""Испытания разлива моделью на тестовых видео.
 
 Запуск из корня проекта:  python -m scripts.test_spill
-Модель - inference.merged_model, ролики и пороги - раздел spill в configs/configuration.yaml.
+Параметры - раздел spill в configs/configuration.yaml:
+- method seg   - отдельная модель сегментации spill.model (маски), отчёт docs/spill_tests_seg.md;
+- method model - класс объединённой модели inference.merged_model, отчёт docs/spill_tests_model.md.
+Разлив учитывается только на полу (ниже floor_from высоты кадра), как в конвейере.
 Событие spill_detected - класс найден в N из последних M кадров (как у дыма и огня).
-Результат - docs/spill_tests_model.md. Алгоритм «фон минус кадр» - scripts.spill_research.
+Алгоритм «фон минус кадр» - scripts.spill_research.
 """
 from __future__ import annotations
 
@@ -14,16 +17,19 @@ import cv2
 from src.analytics.fire_smoke import FireSmokeMonitor
 from src.config import PROJECT_ROOT, load_config
 from src.inference.detector import Detector
+from src.pipeline import spill_on_floor
 
 
 def main() -> None:
     config = load_config()
     cfg = config["spill"]
-    model = config["inference"].get("merged_model")
+    method = str(cfg.get("method", "model"))
+    model = cfg.get("model") if method == "seg" else config["inference"].get("merged_model")
     if not model:
-        sys.exit("Не задана inference.merged_model в configs/configuration.yaml")
+        sys.exit("Не задана модель разлива: spill.model (method seg) или inference.merged_model (method model)")
     spill_cls = str(cfg.get("class_name", "spill")).lower()
     confidence = float(cfg["confidence"])
+    floor_from = float(cfg.get("floor_from", 0.0))
     detector = Detector(model, confidence=confidence, image_size=int(config["inference"]["image_size"]),
                         device=str(config["inference"]["device"]))
     detector.require_classes([spill_cls])
@@ -51,7 +57,7 @@ def main() -> None:
             t = frames / fps
             frames += 1
             h, w = frame.shape[:2]
-            dets = detector.predict(frame)
+            dets = spill_on_floor(detector.predict(frame), h, floor_from, spill_cls)
             hits += any(d.class_name.lower() == spill_cls for d in dets)
             events += monitor.update(dets, w, h, now=t, video_time=t)
         cap.release()
@@ -61,12 +67,13 @@ def main() -> None:
                     f"{'PASS' if passed else 'FAIL'} |")
 
     report = (
-        "# Испытания разлива моделью\n\n"
+        f"# Испытания разлива моделью (method {method})\n\n"
         f"Модель: `{model}`, класс {spill_cls}, порог {confidence}, min_area {cfg['min_area']}, "
+        f"только пол (ниже {floor_from} высоты кадра), "
         f"подтверждение {cfg['confirmation_n']} из {cfg['confirmation_m']} кадров.\n\n"
         + "\n".join(rows) + "\n"
     )
-    out = PROJECT_ROOT / "docs" / "spill_tests_model.md"
+    out = PROJECT_ROOT / "docs" / ("spill_tests_seg.md" if method == "seg" else "spill_tests_model.md")
     out.write_text(report, encoding="utf-8")
     print("\n" + report)
     print(f"Сохранено в {out}")

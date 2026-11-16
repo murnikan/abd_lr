@@ -186,10 +186,15 @@ class Detector:
         if not keep_speed:
             self.last_speed = dict(getattr(result, "speed", None) or {})
         detections: list[Detection] = []
-        for box in result.boxes:
+        # у модели сегментации есть контуры масок (в пикселях кадра), по одному на рамку
+        contours = result.masks.xy if getattr(result, "masks", None) is not None else None
+        for k, box in enumerate(result.boxes):
             class_id = int(box.cls.item())
             x1, y1, x2, y2 = map(int, box.xyxy[0].tolist())
             track_id = None if box.id is None else int(box.id.item())
+            mask = None
+            if contours is not None and len(contours[k]) >= 3:
+                mask = [[int(x), int(y)] for x, y in contours[k]]
             detections.append(
                 Detection(
                     class_id=class_id,
@@ -197,6 +202,7 @@ class Detector:
                     confidence=float(box.conf.item()),
                     x1=x1, y1=y1, x2=x2, y2=y2,
                     track_id=track_id,
+                    mask=mask,
                 )
             )
         return detections

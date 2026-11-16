@@ -68,11 +68,13 @@ fire_smoke:
 
 spill:
   enabled: true
-  # model - класс spill одной модели (нужен inference.merged_model с этим классом, M03+), идёт в конвейер;
+  # seg - отдельная модель сегментации spill.model (маски разлива), идёт в конвейер;
+  # model - класс spill одной модели (нужен inference.merged_model с этим классом, M03+);
   # background - исследовательский «фон минус кадр», только scripts.spill_research
-  method: "model"
-  class_name: "spill"
-  confidence: 0.4
+  method: "seg"
+  model: "models/spill_seg.pt"   # yolo26n-seg, класс oil (передана отдельно, учили не мы)
+  class_name: "oil"       # для method model - "spill"
+  confidence: 0.5
   confirmation_n: 15      # признак в 15 из последних 25 кадров, как у дыма и огня
   confirmation_m: 25
   background_frames: 25
@@ -90,6 +92,8 @@ spill:
     - {path: "data/videos/spill/blue_spill.mp4", expected: "spill"}   # своя запись: чистое дно 3 с, потом синяя жидкость
     - {path: "data/videos/spill/no_spill.mp4", expected: "none"}      # своя запись: та же сцена, ничего не льют
     - {path: "data/videos/spill/dataset_demo.mp4", expected: "spill"} # демо: 114 test-снимков набора spill по 1 с (не видео)
+    - {path: "data/videos/spill/oil_spill_real.mp4", expected: "spill"}   # тёмное масло на бетоне
+    - {path: "data/videos/spill/oil_spill_drops.mp4", expected: "spill"}  # капли масла на впитывающих салфетках
 
 storage:
   root: "events"
